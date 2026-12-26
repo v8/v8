@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 
+#include "experimental/redline/base/file_util.h"
 #include "experimental/redline/exec/process_run.h"
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/fast/parser.h"
@@ -40,13 +41,21 @@ int PlainCrashRunner::RunBatch(const std::vector<std::string>& args, int runs,
   const uint64_t retry_timeout_us =
       timeout_us_ <= std::numeric_limits<uint64_t>::max() / 2 ? 2 * timeout_us_
                                                               : timeout_us_;
+  ScopedTempDirectory scratch;
+  std::string scratch_err;
+  if (!scratch.Create("redline-plain", &scratch_err)) {
+    error_ = scratch_err;
+    return 0;
+  }
   for (int run = 0; run < runs && !(stop_ && stop_());) {
     if (early_stop &&
         (last_hits_ >= needed || last_hits_ + (runs - run) < needed)) {
       break;
     }
     const ProcessResult result = RunProcess(
-        executable_, args, env_, retrying ? retry_timeout_us : timeout_us_);
+        executable_, args, env_, retrying ? retry_timeout_us : timeout_us_,
+        kDefaultMaxStderr, scratch.path());
+    scratch.Clear();
     if (!result.started) {
       error_ = result.error;
       break;

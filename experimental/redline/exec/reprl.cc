@@ -6,7 +6,6 @@
 
 #include <fcntl.h>
 #include <poll.h>
-#include <spawn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -17,8 +16,10 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 
+#include "experimental/redline/base/file_util.h"
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/subprocess.h"
 #include "experimental/redline/base/time_util.h"
@@ -193,6 +194,12 @@ bool ReprlChild::Initialize(std::string* error) {
     return false;
   }
 
+  executable_path_ = AbsolutePath(options_.executable);
+  // Run each worker target in its own directory so files such as `v8.prof`
+  // stay out of the caller directory and do not race across workers.
+  if (!scratch_dir_.Create("redline-target", error)) {
+    return false;
+  }
   BuildArgv();
 
   for (const auto& [key, value] : options_.env) {
@@ -237,6 +244,7 @@ void ReprlChild::OnChildTerminated() {
   close(ctrl_in_);
   close(ctrl_out_);
   ctrl_in_ = ctrl_out_ = -1;
+  scratch_dir_.Clear();
 }
 
 void ReprlChild::Kill() {
@@ -254,7 +262,7 @@ void ReprlChild::Kill() {
 void ReprlChild::BuildArgv() {
   argv_storage_.clear();
   argv_.clear();
-  argv_storage_.push_back(options_.executable);
+  argv_storage_.push_back(executable_path_);
   for (const std::string& arg : CurrentArgs()) {
     argv_storage_.push_back(arg);
   }
@@ -323,6 +331,14 @@ bool ReprlChild::Spawn(std::string* error) {
 
 bool ReprlChild::SpawnProcess(std::string* error, bool* flag_failure) {
   *flag_failure = false;
+  struct stat scratch_st{};
+  const bool have_scratch =
+      !scratch_dir_.path().empty() &&
+      lstat(scratch_dir_.path().c_str(), &scratch_st) == 0 &&
+      S_ISDIR(scratch_st.st_mode);
+  if (!have_scratch && !scratch_dir_.Create("redline-target", error)) {
+    return false;
+  }
   int child_to_parent[2] = {-1, -1};
   int parent_to_child[2] = {-1, -1};
   if (pipe2(child_to_parent, O_CLOEXEC) != 0) {
@@ -336,62 +352,31 @@ bool ReprlChild::SpawnProcess(std::string* error, bool* flag_failure) {
     return false;
   }
 
-  // posix_spawn uses vfork semantics on Linux, which is what makes
-  // respawning cheap. All descriptors we own are O_CLOEXEC, so only the
-  // explicitly dup2'ed ones survive the exec.
-  posix_spawn_file_actions_t actions;
-  posix_spawn_file_actions_init(&actions);
-  posix_spawn_file_actions_adddup2(&actions, parent_to_child[0], kChildCtrlIn);
-  posix_spawn_file_actions_adddup2(&actions, child_to_parent[1], kChildCtrlOut);
-  posix_spawn_file_actions_adddup2(&actions, script_channel_->fd(),
-                                   kChildDataIn);
-  posix_spawn_file_actions_adddup2(&actions, fuzzout_channel_->fd(),
-                                   kChildDataOut);
-  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                   O_RDONLY, 0);
-  if (stdout_channel_) {
-    posix_spawn_file_actions_adddup2(&actions, stdout_channel_->fd(),
-                                     STDOUT_FILENO);
-  } else {
-    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null",
-                                     O_WRONLY, 0);
-  }
-  if (stderr_channel_) {
-    posix_spawn_file_actions_adddup2(&actions, stderr_channel_->fd(),
-                                     STDERR_FILENO);
-  } else {
-    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null",
-                                     O_WRONLY, 0);
-  }
-
-  posix_spawnattr_t attr;
-  posix_spawnattr_init(&attr);
-  // Start the child with a clean signal mask and default dispositions
-  // (we ignore SIGPIPE ourselves, the child should not inherit that).
-  sigset_t empty_set;
-  sigemptyset(&empty_set);
-  posix_spawnattr_setsigmask(&attr, &empty_set);
-  sigset_t default_set;
-  sigemptyset(&default_set);
-  sigaddset(&default_set, SIGPIPE);
-  posix_spawnattr_setsigdefault(&attr, &default_set);
-  posix_spawnattr_setpgroup(&attr, 0);
-  posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK |
-                                      POSIX_SPAWN_SETSIGDEF |
-                                      POSIX_SPAWN_SETPGROUP);
+  // All descriptors we own use O_CLOEXEC, so only the explicit redirects
+  // survive `execve`. Use `SpawnProcessInDir` so `d8` runs in `scratch_dir_`
+  // without requiring `posix_spawn_file_actions_addchdir_np@GLIBC_2.29`.
+  const FdRedirect redirects[] = {
+      {parent_to_child[0], kChildCtrlIn},
+      {child_to_parent[1], kChildCtrlOut},
+      {script_channel_->fd(), kChildDataIn},
+      {fuzzout_channel_->fd(), kChildDataOut},
+      {-1, STDIN_FILENO},
+      {stdout_channel_ ? stdout_channel_->fd() : -1, STDOUT_FILENO},
+      {stderr_channel_ ? stderr_channel_->fd() : -1, STDERR_FILENO},
+  };
 
   pid_t pid = 0;
-  int rc =
-      posix_spawn(&pid, argv_[0], &actions, &attr, argv_.data(), envp_.data());
-  posix_spawn_file_actions_destroy(&actions);
-  posix_spawnattr_destroy(&attr);
+  const int rc = SpawnProcessInDir(
+      argv_[0], argv_.data(), envp_.data(), scratch_dir_.path().c_str(),
+      redirects, std::size(redirects), SignalReset::kPipeOnly, &pid);
   close(child_to_parent[1]);
   close(parent_to_child[0]);
 
   if (rc != 0) {
     close(child_to_parent[0]);
     close(parent_to_child[1]);
-    *error = StringPrintf("posix_spawn(%s) failed: %s", argv_[0], strerror(rc));
+    *error = StringPrintf("SpawnProcessInDir(%s) failed: %s", argv_[0],
+                          strerror(rc));
     return false;
   }
 

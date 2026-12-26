@@ -915,7 +915,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 - **`WasmModule` and `V8WasmModule`.** Instantiate modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
 - **`WasmInsert`.** Edits only static module wire bytes while keeping `(0 & 0)` wait timeouts, loop bounds, protected globals, and immutable tables intact.
 - **`WasmModuleEdit` and `WasmInvalid`.** `WasmModuleEdit` caps byte growth (`max_module_bytes`). `WasmInvalid` places fault probes inside guarded `try` blocks with `WebAssembly.validate` and guarded `.then` rejection handlers, skipping oversized programs.
-- **`WasmJsDrive`.** Name helpers store fallback bags in null-prototype objects (`MakeNullProtoObject`) and escape UTF-8 names (`OwnPropAccess`, `PropAccess`, `SafeProp`). `GuardedTry`, `IfFunctionGuard`, and async `.catch(() => {})` isolate exceptions. `tier_debug_chance` and `code_logging_chance` default to `0`. `debugger_profiler_weight` stays `0` by default and in `presets/wasm.json` because `d8` writes `v8.prof` if a mutation breaks `setOnProfileEndListener`. `%RuntimeEvaluateREPL` catches async errors. Workers under `worker_threads_weight` (default `0`) coordinate via bounded `Atomics.wait`, `finally { postMessage(...) }`, and `terminate`/`terminateAndWait`, and `WasmJsDrive` avoids mutating inside `Worker(...)` ASTs. Drivers ignore persistent `d8.test.FastCAPI` counters.
+- **`WasmJsDrive`.** Name helpers store fallback bags in null-prototype objects (`MakeNullProtoObject`) and escape UTF-8 names (`OwnPropAccess`, `PropAccess`, `SafeProp`). `GuardedTry`, `IfFunctionGuard`, and async `.catch(() => {})` isolate exceptions. `tier_debug_chance` and `code_logging_chance` default to `0`. `debugger_profiler_weight` defaults to `0`, and `presets/wasm.json` sets it to `0.5`. Each `d8` target runs in an isolated temporary directory, and Redline removes files in that directory when the child exits. `%RuntimeEvaluateREPL` catches async errors. Workers under `worker_threads_weight` (default `0`) coordinate via bounded `Atomics.wait`, `finally { postMessage(...) }`, and `terminate`/`terminateAndWait`, and `WasmJsDrive` avoids mutating inside `Worker(...)` ASTs. Drivers ignore persistent `d8.test.FastCAPI` counters.
 
 ### 14.6 Edit selection, synthesis families, and tunable naming
 
@@ -938,7 +938,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 ### 14.7 Defaults turned off and why
 
-The table lists built-in defaults that stay off in JS and default runs. `presets/wasm.json` enables `V8WasmModule`, `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, `WasmInvalid`, and the measured Wasm tunables (keeping `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, and `unmasked_mem_chance` at `0`).
+The table lists built-in defaults that stay off in JS and default runs. `presets/wasm.json` enables `V8WasmModule`, `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, `WasmInvalid`, and the measured Wasm tunables (keeping `tier_debug_chance`, `code_logging_chance`, and `unmasked_mem_chance` at `0`).
 
 | Area | Weight-0 or disabled default | Why it stays off by default |
 |---|---|---|
@@ -946,7 +946,7 @@ The table lists built-in defaults that stay off in JS and default runs. `presets
 | Trivial OOB traps | `wasm.synth.unmasked_mem_chance = 0.0` | Masks memory addresses into bounds so execution reaches deeper ops instead of trapping on most loads and stores. |
 | Pure builtin calls | `wasm.synth.{builtin_call,void_builtin_call}_weight = 0` | Avoids zero-candidate draws in modules without imported `wasm:js-string`, `text-encoder`, or `text-decoder` signatures. |
 | Specialized module edits | `mutators.WasmModuleEdit.{custom_section,stringref,subtype_gap}_weight = 0` | Prevents custom metadata, `kSectionStringRef`, or deep subtype gaps from skewing baseline module edits. |
-| Persistent or noisy `WasmJsDrive` modes | `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, `worker_threads_weight`, `memory_lifecycle_weight`, `exceptions_stacks_weight`, `js_inline_weight`, and optional `*_chance` probes (`0`) | Avoids persistent isolate state across REPRL executions, `v8.prof` leaks, and worker or profiler noise. `presets/wasm.json` enables the safe subset while keeping `tier_debug_chance`, `code_logging_chance`, and `debugger_profiler_weight` at `0`. |
+| Persistent or noisy `WasmJsDrive` modes | `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, `worker_threads_weight`, `memory_lifecycle_weight`, `exceptions_stacks_weight`, `js_inline_weight`, and optional `*_chance` probes (`0`) | Avoids persistent isolate state across REPRL executions and worker or profiler noise in default runs. `presets/wasm.json` enables the safe subset and keeps `tier_debug_chance` and `code_logging_chance` at `0`. |
 | Cross-boundary Wasm linking | `mutators.WasmJsDrive.cross_link_weight` and `generators.WasmModule.seed_imports_from_exports_chance` (`0`) | Keeps baseline JS and default Wasm runs isolated. `presets/wasm.json` enables both. |
 
 ## 15. Differential fuzzing (`redline selfdiff`)

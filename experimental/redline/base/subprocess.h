@@ -7,6 +7,7 @@
 
 #include <sys/types.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,6 +34,34 @@ inline constexpr uint64_t kNoCoreDumpLimit = 1;
 // runtime would stop the child.
 // The limit is for the child only, so Redline keeps its own core dumps.
 void DisableCoreDumps(pid_t pid);
+
+// Maps `source_fd` (or `/dev/null` when `source_fd < 0`) onto `target_fd`
+// in the child process without `O_CLOEXEC`.
+struct FdRedirect {
+  int source_fd;
+  int target_fd;
+};
+
+enum class SignalReset { kPipeOnly, kAll };
+
+// Spawns `executable` in `working_dir` (when non-empty), in its own process
+// group, with an empty signal mask. Because `chdir` runs before `execve`,
+// `executable` and relative path arguments in `argv` resolve relative to
+// `working_dir`. Uses `posix_spawn` (`vfork`) when possible and falls back to
+// an async-signal-safe `fork` and `execve` when glibc lacks runtime
+// `posix_spawn_file_actions_addchdir_np`. Returns 0 on success and writes
+// `*pid_out`, or returns an `errno` value on failure.
+int SpawnProcessInDir(const char* executable, char* const argv[],
+                      char* const envp[], const char* working_dir,
+                      const FdRedirect* redirects, size_t num_redirects,
+                      SignalReset signal_reset, pid_t* pid_out);
+
+// Same as `SpawnProcessInDir`, but always runs the `fork` and `execve` path.
+int SpawnProcessInDirForkForTest(const char* executable, char* const argv[],
+                                 char* const envp[], const char* working_dir,
+                                 const FdRedirect* redirects,
+                                 size_t num_redirects, SignalReset signal_reset,
+                                 pid_t* pid_out);
 
 // Result of running a child process to completion.
 struct SubprocessResult {

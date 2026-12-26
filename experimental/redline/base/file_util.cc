@@ -5,6 +5,7 @@
 #include "experimental/redline/base/file_util.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <fnmatch.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "experimental/redline/base/log.h"
@@ -333,6 +335,136 @@ std::string BaseName(const std::string& path) {
   }
   return path.substr(slash + 1);
 }
+
+std::string AbsolutePath(const std::string& path) {
+  if (path.empty()) {
+    return path;
+  }
+  if (char* resolved = realpath(path.c_str(), nullptr)) {
+    std::string result(resolved);
+    free(resolved);
+    return result;
+  }
+  if (path[0] == '/') {
+    return path;
+  }
+  char* cwd = getcwd(nullptr, 0);
+  if (cwd == nullptr) {
+    return path;
+  }
+  std::string result(cwd);
+  free(cwd);
+  if (result.empty() || result.back() != '/') {
+    result += '/';
+  }
+  result += path;
+  return result;
+}
+
+std::string CreateTempDirectory(const std::string& prefix, std::string* error) {
+  const char* tmp = getenv("TMPDIR");
+  std::string base =
+      (tmp != nullptr && tmp[0] != '\0') ? AbsolutePath(tmp) : "/tmp";
+  while (base.size() > 1 && base.back() == '/') {
+    base.pop_back();
+  }
+  std::string tmpl = (base == "/" ? "/" : base + "/") + prefix + "-XXXXXX";
+  if (mkdtemp(tmpl.data()) == nullptr) {
+    if (error != nullptr) {
+      *error = StringPrintf("Cannot create temporary directory %s: %s",
+                            tmpl.c_str(), strerror(errno));
+    }
+    return "";
+  }
+  return tmpl;
+}
+
+namespace {
+
+constexpr int kMaxRemoveDepth = 64;
+
+std::string StripTrailingSlashes(const std::string& path) {
+  std::string out = path;
+  while (out.size() > 1 && out.back() == '/') {
+    out.pop_back();
+  }
+  return out;
+}
+
+void RemoveDirFdContents(int raw_fd, int depth) {
+  if (depth > kMaxRemoveDepth) {
+    close(raw_fd);
+    return;
+  }
+  DIR* dir = fdopendir(raw_fd);
+  if (dir == nullptr) {
+    close(raw_fd);
+    return;
+  }
+  std::vector<std::string> names;
+  while (struct dirent* entry = readdir(dir)) {
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+      continue;
+    }
+    names.emplace_back(entry->d_name);
+  }
+  const int fd = dirfd(dir);
+  for (const std::string& name : names) {
+    struct stat st;
+    if (fstatat(fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      continue;
+    }
+    if (S_ISDIR(st.st_mode)) {
+      int child_fd = openat(fd, name.c_str(),
+                            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (child_fd >= 0) {
+        RemoveDirFdContents(child_fd, depth + 1);
+        unlinkat(fd, name.c_str(), AT_REMOVEDIR);
+      } else if (errno == ENOTDIR || errno == ELOOP) {
+        unlinkat(fd, name.c_str(), 0);
+      }
+    } else {
+      unlinkat(fd, name.c_str(), 0);
+    }
+  }
+  closedir(dir);
+}
+
+}  // namespace
+
+void RemoveDirectoryContents(const std::string& directory) {
+  if (directory.empty()) {
+    return;
+  }
+  const std::string root = StripTrailingSlashes(directory);
+  int fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd >= 0) {
+    RemoveDirFdContents(fd, 0);
+  }
+}
+
+void RemoveDirectoryTree(const std::string& directory) {
+  if (directory.empty()) {
+    return;
+  }
+  const std::string root = StripTrailingSlashes(directory);
+  int fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd >= 0) {
+    RemoveDirFdContents(fd, 0);
+    rmdir(root.c_str());
+  }
+}
+
+ScopedTempDirectory::~ScopedTempDirectory() { RemoveDirectoryTree(path_); }
+
+bool ScopedTempDirectory::Create(const std::string& prefix,
+                                 std::string* error) {
+  RemoveDirectoryTree(path_);
+  path_ = CreateTempDirectory(prefix, error);
+  return !path_.empty();
+}
+
+void ScopedTempDirectory::Clear() const { RemoveDirectoryContents(path_); }
 
 std::string RedlineDataDir(const std::string& name) {
   char buffer[4096];

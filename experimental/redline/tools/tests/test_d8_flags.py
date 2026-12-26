@@ -328,8 +328,10 @@ class D8FlagSyncTest(unittest.TestCase):
     self.assertEqual(help_names, {'--future', '--maglev-cse', '--stack-size'})
     self.assertEqual(
         d8_flag_sync.unknown_d8_flags(
-            {'--future', '--no-maglev-cse', '--stack-size', '--maglev-licm'},
-            help_names), ['--maglev-licm'])
+            {
+                '--future', '--no-maglev-cse', '--stack-size', '--maglev-licm',
+                '--cpu-profiler', '--cpu-profiler-print'
+            }, help_names), ['--maglev-licm'])
     cc_text = ('constexpr FuzzilliFlagEntry kFuzzilliFlagTable[] = {\n'
                '    {FuzzilliCond::kTop, FuzzilliDrawKind::kFlag, 0.8, '
                '"--future", 0, 0},\n'

@@ -137,11 +137,20 @@ int RunAmplify(const Flags& flags) {
   }
   // One plain run without extra flags: its time sets --stress-runs, and
   // without --crash its crash is the one to amplify.
-  std::vector<std::string> args = target.args;
-  args.push_back(request.script_path);
-  const ProcessResult first =
-      RunProcess(target.executable, args, target.PlainEnvironment(),
-                 static_cast<uint64_t>(60) * 1000 * 1000);
+  ProcessResult first;
+  {
+    ScopedTempDirectory scratch;
+    if (!scratch.Create("redline-amplify", &error)) {
+      REDLINE_ERROR(kLog, "%s", error.c_str());
+      return kExitFailure;
+    }
+    std::vector<std::string> args = target.args;
+    args.push_back(AbsolutePath(request.script_path));
+    first = RunProcess(target.executable, args, target.PlainEnvironment(),
+                       static_cast<uint64_t>(60) * 1000 * 1000,
+                       kDefaultMaxStderr, scratch.path());
+    scratch.Clear();
+  }
   if (!first.started) {
     REDLINE_ERROR(kLog, "Cannot start d8: %s", first.error.c_str());
     return kExitFailure;

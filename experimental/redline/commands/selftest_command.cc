@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -472,6 +473,321 @@ void RunD8FlagProfileChecks(Checker* checker) {
   checker->Check(
       "random flags: a draw names each flag once, with the flags it needs",
       bad_draw.empty(), bad_draw);
+
+  // Non-Fuzzilli profiles pair `--cpu-profiler` with a sampling interval and
+  // omit both flags when `fixed_args` contains a sandbox flag.
+  {
+    std::string prof_err;
+    for (D8FlagProfile profile :
+         {D8FlagProfile::kMaglev, D8FlagProfile::kTurbolev,
+          D8FlagProfile::kRuntime}) {
+      bool saw_prof = false;
+      Random rng(77);
+      for (int i = 0; i < 400; i++) {
+        std::vector<std::string> flags = RandomD8Flags(rng, profile);
+        bool has_prof = false;
+        int64_t interval = -1;
+        for (const std::string& flag : flags) {
+          if (flag == "--cpu-profiler") {
+            has_prof = true;
+          } else if (name_of(flag) == "--cpu-profiler-sampling-interval") {
+            interval = value_of(flag);
+          }
+        }
+        if (has_prof) {
+          saw_prof = true;
+          if (interval < 10 || interval > 1000) {
+            prof_err = "interval out of range";
+            break;
+          }
+        } else if (interval >= 0) {
+          prof_err = "interval without --cpu-profiler";
+          break;
+        }
+      }
+      if (!saw_prof && prof_err.empty()) {
+        prof_err = std::string("missing --cpu-profiler in ") +
+                   D8FlagProfileName(profile);
+      }
+      for (const char* blocked :
+           {"--sandbox-fuzzing", "--sandbox_fuzzing", "--sandbox-testing",
+            "--sandbox-trap-fuzzing", "--run-as-sandbox-security-poc",
+            "--cpu-profiler", "--cpu-profiler-print"}) {
+        Random sbx_rng(91);
+        for (int i = 0; i < 400 && prof_err.empty(); i++) {
+          for (const std::string& flag :
+               RandomD8Flags(sbx_rng, profile, {blocked})) {
+            if (flag == "--cpu-profiler" || flag == "--cpu-profiler-print" ||
+                name_of(flag) == "--cpu-profiler-sampling-interval") {
+              prof_err = std::string("drew ") + flag + " with " + blocked;
+              break;
+            }
+          }
+        }
+      }
+    }
+    {
+      std::vector<std::string> san = {"--cpu_profiler", "--cpu-profiler-print",
+                                      "--cpu-profiler-sampling-interval=25"};
+      SanitizeD8Flags(&san, {"--run-as-sandbox-security-poc"});
+      if (!san.empty() && prof_err.empty()) {
+        prof_err = "SanitizeD8Flags kept profiler flag under sandbox";
+      }
+      std::vector<std::string> fixed_prof = {
+          "--cpu-profiler", "--cpu-profiler-sampling-interval=25"};
+      SanitizeD8Flags(&fixed_prof, {"--cpu-profiler-print"});
+      if (!fixed_prof.empty() && prof_err.empty()) {
+        prof_err = "SanitizeD8Flags kept profiler flag under fixed profiler";
+      }
+      std::vector<std::string> standalone = {
+          "--cpu-profiler-sampling-interval=10"};
+      SanitizeD8Flags(&standalone, {});
+      if (standalone.size() != 1 && prof_err.empty()) {
+        prof_err = "SanitizeD8Flags dropped standalone sampling interval";
+      }
+    }
+    if ((!IsAllowedTestFlag("--cpu-profiler") ||
+         !IsAllowedTestFlag("--cpu-profiler-sampling-interval=10") ||
+         IsAllowedTestFlag("--cpu-profiler-print")) &&
+        prof_err.empty()) {
+      prof_err = "IsAllowedTestFlag mismatch for --cpu-profiler flags";
+    }
+    checker->Check(
+        "random flags: `--cpu-profiler` pairs with interval and skips sandbox",
+        prof_err.empty(), prof_err);
+  }
+
+  // `RunProcess` with `working_dir` writes files only in that directory, and
+  // `ScopedTempDirectory` clears and removes entries without following links.
+  {
+    const char* marker = "redline_cwd_isolation_marker";
+    if (FileExists(marker)) {
+      checker->Info("RunProcess isolates working_dir",
+                    "skipped (marker already exists)");
+    } else {
+      ScopedTempDirectory external;
+      ScopedTempDirectory holder;
+      std::string err;
+      std::string saved_path;
+      bool ok = external.Create("redline-selftest-ext", &err) &&
+                holder.Create("redline-selftest-hold", &err);
+      const std::string ext_file = external.path() + "/keep";
+      if (ok) {
+        ScopedTempDirectory scratch;
+        ok = scratch.Create("redline-selftest-cwd", &err);
+        if (ok) {
+          saved_path = scratch.path();
+          ok = WriteStringToFile(ext_file, "ok", &err) &&
+               MakeDirectories(saved_path + "/sub", &err) &&
+               WriteStringToFile(saved_path + "/sub/inner", "x", &err) &&
+               symlink(external.path().c_str(),
+                       (saved_path + "/link").c_str()) == 0;
+        }
+        if (ok) {
+          const ProcessResult proc =
+              RunProcess("/bin/sh", {"-c", std::string(": > ") + marker},
+                         TargetOptions::InheritedEnvironment(), 5'000'000,
+                         kDefaultMaxStderr, saved_path);
+          const bool leaked = FileExists(marker);
+          if (leaked) {
+            std::remove(marker);
+          }
+          ok = proc.started && proc.exit_code == 0 &&
+               FileExists(saved_path + "/" + marker) && !leaked;
+          if (!ok) {
+            err = !proc.started ? proc.error
+                                : StringPrintf("exit=%d leaked=%d stderr=%s",
+                                               proc.exit_code, leaked ? 1 : 0,
+                                               proc.stderr_text.c_str());
+          }
+        }
+        if (ok) {
+          scratch.Clear();
+          struct stat link_st{};
+          ok = !FileExists(saved_path + "/" + marker) &&
+               !FileExists(saved_path + "/sub") &&
+               lstat((saved_path + "/link").c_str(), &link_st) != 0 &&
+               FileExists(ext_file);
+          if (!ok) {
+            err = "Clear failed or followed symlink";
+          }
+        }
+      }
+      if (ok) {
+        struct stat dir_st{};
+        if (lstat(saved_path.c_str(), &dir_st) == 0) {
+          ok = false;
+          err = "ScopedTempDirectory kept directory after scope";
+        }
+      }
+      if (ok) {
+        const std::string top_link = holder.path() + "/top_link";
+        struct stat top_st{};
+        ok = symlink(external.path().c_str(), top_link.c_str()) == 0;
+        if (ok) {
+          RemoveDirectoryContents(top_link);
+          RemoveDirectoryContents(top_link + "/");
+          RemoveDirectoryTree(top_link);
+          RemoveDirectoryTree(top_link + "/");
+          ok = FileExists(ext_file) && lstat(top_link.c_str(), &top_st) == 0 &&
+               S_ISLNK(top_st.st_mode);
+          if (!ok) {
+            err = "top-level directory symlink was followed";
+          }
+        }
+      }
+      checker->Check("RunProcess isolates working_dir", ok, err);
+    }
+  }
+
+  // Exercise the `fork` and `execve` fallback directly: working directory,
+  // swapped descriptors below `safe_base`, `src == dst` with `O_CLOEXEC`, and
+  // `errno` propagation for missing paths.
+  {
+    ScopedTempDirectory scratch;
+    std::string err;
+    bool ok = scratch.Create("redline-selftest-fork", &err);
+    char* empty_env[] = {nullptr};
+    auto read_all_and_reap = [](pid_t pid, int read_fd, std::string* out,
+                                int* status) {
+      char buf[256];
+      while (true) {
+        ssize_t n = read(read_fd, buf, sizeof(buf));
+        if (n > 0) {
+          out->append(buf, static_cast<size_t>(n));
+        } else if (n == 0 || errno != EINTR) {
+          break;
+        }
+      }
+      close(read_fd);
+      while (waitpid(pid, status, 0) < 0 && errno == EINTR) {
+      }
+    };
+    if (ok) {
+      int out_pipe[2] = {-1, -1};
+      ok = pipe2(out_pipe, O_CLOEXEC) == 0;
+      if (ok) {
+        char sh[] = "/bin/sh";
+        char flag_c[] = "-c";
+        char cmd[] = "pwd";
+        char* argv[] = {sh, flag_c, cmd, nullptr};
+        const FdRedirect redirects[] = {
+            {-1, STDIN_FILENO},
+            {out_pipe[1], STDOUT_FILENO},
+            {-1, STDERR_FILENO},
+        };
+        pid_t pid = 0;
+        const int rc = SpawnProcessInDirForkForTest(
+            sh, argv, empty_env, scratch.path().c_str(), redirects,
+            std::size(redirects), SignalReset::kPipeOnly, &pid);
+        close(out_pipe[1]);
+        if (rc != 0) {
+          close(out_pipe[0]);
+          ok = false;
+          err = StringPrintf("pwd spawn rc=%d", rc);
+        } else {
+          std::string out;
+          int status = 0;
+          read_all_and_reap(pid, out_pipe[0], &out, &status);
+          while (!out.empty() && out.back() == '\n') {
+            out.pop_back();
+          }
+          ok = WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+               out == AbsolutePath(scratch.path());
+          if (!ok) {
+            err = StringPrintf("pwd status=%d out=%s", status, out.c_str());
+          }
+        }
+      }
+    }
+    if (ok) {
+      int fds[3] = {-1, -1, -1};
+      const char* bytes[3] = {"A", "B", "C"};
+      for (int i = 0; i < 3 && ok; i++) {
+        int p[2] = {-1, -1};
+        if (pipe2(p, O_CLOEXEC) != 0) {
+          ok = false;
+          break;
+        }
+        const ssize_t wrote = write(p[1], bytes[i], 1);
+        close(p[1]);
+        if (wrote != 1) {
+          close(p[0]);
+          ok = false;
+          break;
+        }
+        int rfd = p[0];
+        if (rfd <= STDERR_FILENO) {
+          rfd = fcntl(rfd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+          close(p[0]);
+        }
+        if (rfd < 0) {
+          ok = false;
+          break;
+        }
+        fds[i] = rfd;
+      }
+      int out_pipe[2] = {-1, -1};
+      if (ok) {
+        ok = pipe2(out_pipe, O_CLOEXEC) == 0;
+      }
+      if (ok) {
+        std::string p0 = StringPrintf("/proc/self/fd/%d", fds[0]);
+        std::string p1 = StringPrintf("/proc/self/fd/%d", fds[1]);
+        std::string p2 = StringPrintf("/proc/self/fd/%d", fds[2]);
+        char cat[] = "/bin/cat";
+        char* argv[] = {cat, p0.data(), p1.data(), p2.data(), nullptr};
+        const FdRedirect redirects[] = {
+            {-1, STDIN_FILENO},  {out_pipe[1], STDOUT_FILENO},
+            {-1, STDERR_FILENO}, {fds[1], fds[0]},
+            {fds[0], fds[1]},    {fds[2], fds[2]},
+        };
+        pid_t pid = 0;
+        const int rc = SpawnProcessInDirForkForTest(
+            cat, argv, empty_env, scratch.path().c_str(), redirects,
+            std::size(redirects), SignalReset::kAll, &pid);
+        close(out_pipe[1]);
+        if (rc != 0) {
+          close(out_pipe[0]);
+          ok = false;
+          err = StringPrintf("cat spawn rc=%d", rc);
+        } else {
+          std::string out;
+          int status = 0;
+          read_all_and_reap(pid, out_pipe[0], &out, &status);
+          ok = WIFEXITED(status) && WEXITSTATUS(status) == 0 && out == "BAC";
+          if (!ok) {
+            err = StringPrintf("cat status=%d out=%s", status, out.c_str());
+          }
+        }
+      }
+      for (int fd : fds) {
+        if (fd >= 0) {
+          close(fd);
+        }
+      }
+    }
+    if (ok) {
+      char bin[] = "/bin/true";
+      char* argv[] = {bin, nullptr};
+      pid_t pid = 0;
+      const std::string missing_dir = scratch.path() + "/missing";
+      const int rc_dir = SpawnProcessInDirForkForTest(
+          bin, argv, empty_env, missing_dir.c_str(), nullptr, 0,
+          SignalReset::kPipeOnly, &pid);
+      std::string missing_bin = scratch.path() + "/no-such-bin";
+      char* bad_argv[] = {missing_bin.data(), nullptr};
+      const int rc_bin = SpawnProcessInDirForkForTest(
+          missing_bin.c_str(), bad_argv, empty_env, scratch.path().c_str(),
+          nullptr, 0, SignalReset::kPipeOnly, &pid);
+      if (rc_dir != ENOENT || rc_bin != ENOENT) {
+        ok = false;
+        err = StringPrintf("rc_dir=%d rc_bin=%d", rc_dir, rc_bin);
+      }
+    }
+    checker->Check("SpawnProcessInDirForkForTest handles cwd, fds, and errors",
+                   ok, err);
+  }
 
   // Fixed flags win in `fuzzilli`: sandbox mode suppresses non-sandbox draws,
   // and `SanitizeFuzzilliFixedClashes` drops flags that clash with fixed args.
@@ -8769,6 +9085,22 @@ int RunSelftest(const Flags& flags) {
         result.execution.stdout_output.find("hello") == std::string::npos &&
             result.execution.fuzzout.empty(),
         "stdout=\"" + result.execution.stdout_output + "\"");
+  }
+
+  // Target `console.profileEnd()` without a listener does not write `v8.prof`
+  // in the caller working directory.
+  if (FileExists("v8.prof")) {
+    checker.Info("target writes `v8.prof` outside the caller working directory",
+                 "skipped (`v8.prof` already exists)");
+  } else if (RunOrFail(&checker, runner.get(), "profiler cwd isolation",
+                       "console.profile(); console.profileEnd();", &result)) {
+    const bool leaked = FileExists("v8.prof");
+    if (leaked) {
+      std::remove("v8.prof");
+    }
+    checker.Check(
+        "target writes `v8.prof` outside the caller working directory",
+        result.execution.succeeded() && !leaked, Describe(result.execution));
   }
 
   // Oversized script fails at once without killing or respawning the target.

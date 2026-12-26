@@ -4,6 +4,7 @@
 
 #include "experimental/redline/base/subprocess.h"
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
@@ -16,6 +17,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <limits>
 
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/time_util.h"
@@ -55,7 +57,341 @@ void SetNonBlocking(int fd) {
   }
 }
 
+void WriteErrnoAndExit(int fd, int err) {
+  const char* ptr = reinterpret_cast<const char*>(&err);
+  size_t left = sizeof(err);
+  while (left > 0) {
+    ssize_t n = write(fd, ptr, left);
+    if (n > 0) {
+      ptr += n;
+      left -= static_cast<size_t>(n);
+    } else if (errno != EINTR) {
+      break;
+    }
+  }
+  _exit(127);
+}
+
+bool MoveAbove(int* fd, int min_fd) {
+  if (*fd >= min_fd) {
+    return true;
+  }
+  int moved = fcntl(*fd, F_DUPFD_CLOEXEC, min_fd);
+  if (moved < 0) {
+    return false;
+  }
+  *fd = moved;
+  return true;
+}
+
+using AddChdirFn = int (*)(posix_spawn_file_actions_t*, const char*);
+
+// Look up `posix_spawn_file_actions_addchdir_np` at runtime so `redline` keeps
+// `vfork`-backed `posix_spawn` on glibc 2.29+ without requiring
+// `posix_spawn_file_actions_addchdir_np@GLIBC_2.29` from the sysroot.
+AddChdirFn LookupSpawnAddChdir() {
+  static const AddChdirFn fn = []() {
+    void* sym = dlsym(RTLD_DEFAULT, "posix_spawn_file_actions_addchdir_np");
+    AddChdirFn result = nullptr;
+    if (sym != nullptr) {
+      memcpy(&result, &sym, sizeof(result));
+    }
+    return result;
+  }();
+  return fn;
+}
+
+constexpr size_t kMaxSpawnRedirects = 16;
+
+int SpawnWithPosixSpawn(const char* executable, char* const argv[],
+                        char* const envp[], const char* working_dir,
+                        AddChdirFn add_chdir, const FdRedirect* redirects,
+                        size_t num_redirects, int safe_base,
+                        SignalReset signal_reset, pid_t* pid_out) {
+  int temp_fds[kMaxSpawnRedirects];
+  size_t num_temp = 0;
+  auto close_temps = [&]() {
+    for (size_t i = 0; i < num_temp; i++) {
+      close(temp_fds[i]);
+    }
+  };
+
+  posix_spawn_file_actions_t actions;
+  int rc = posix_spawn_file_actions_init(&actions);
+  if (rc != 0) {
+    return rc;
+  }
+  if (working_dir != nullptr && working_dir[0] != '\0') {
+    rc = add_chdir(&actions, working_dir);
+    if (rc != 0) {
+      posix_spawn_file_actions_destroy(&actions);
+      return rc;
+    }
+  }
+  for (size_t i = 0; i < num_redirects; i++) {
+    int src = redirects[i].source_fd;
+    const int dst = redirects[i].target_fd;
+    if (src < 0) {
+      const int mode = (dst == STDIN_FILENO) ? O_RDONLY : O_WRONLY;
+      rc =
+          posix_spawn_file_actions_addopen(&actions, dst, "/dev/null", mode, 0);
+    } else {
+      // Duplicate below `safe_base` so `adddup2` neither overwrites another
+      // source descriptor nor skips clearing `FD_CLOEXEC` when `src == dst`.
+      if (src < safe_base) {
+        int moved = fcntl(src, F_DUPFD_CLOEXEC, safe_base);
+        if (moved < 0) {
+          rc = errno;
+          posix_spawn_file_actions_destroy(&actions);
+          close_temps();
+          return rc;
+        }
+        temp_fds[num_temp++] = moved;
+        src = moved;
+      }
+      rc = posix_spawn_file_actions_adddup2(&actions, src, dst);
+    }
+    if (rc != 0) {
+      posix_spawn_file_actions_destroy(&actions);
+      close_temps();
+      return rc;
+    }
+  }
+
+  posix_spawnattr_t attr;
+  rc = posix_spawnattr_init(&attr);
+  if (rc != 0) {
+    posix_spawn_file_actions_destroy(&actions);
+    close_temps();
+    return rc;
+  }
+  sigset_t empty_set;
+  sigemptyset(&empty_set);
+  posix_spawnattr_setsigmask(&attr, &empty_set);
+  sigset_t default_set;
+  if (signal_reset == SignalReset::kAll) {
+    sigfillset(&default_set);
+  } else {
+    sigemptyset(&default_set);
+    sigaddset(&default_set, SIGPIPE);
+  }
+  posix_spawnattr_setsigdefault(&attr, &default_set);
+  posix_spawnattr_setpgroup(&attr, 0);
+  posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK |
+                                      POSIX_SPAWN_SETSIGDEF |
+                                      POSIX_SPAWN_SETPGROUP);
+
+  pid_t pid = 0;
+  rc = posix_spawn(&pid, executable, &actions, &attr, argv, envp);
+  posix_spawn_file_actions_destroy(&actions);
+  posix_spawnattr_destroy(&attr);
+  close_temps();
+  if (rc == 0) {
+    *pid_out = pid;
+  }
+  return rc;
+}
+
 }  // namespace
+
+namespace {
+
+int SpawnProcessInDirImpl(const char* executable, char* const argv[],
+                          char* const envp[], const char* working_dir,
+                          const FdRedirect* redirects, size_t num_redirects,
+                          SignalReset signal_reset, bool allow_posix_spawn,
+                          pid_t* pid_out) {
+  if (num_redirects > kMaxSpawnRedirects ||
+      (num_redirects > 0 && redirects == nullptr) || pid_out == nullptr) {
+    return EINVAL;
+  }
+  int max_target = 2;
+  for (size_t i = 0; i < num_redirects; i++) {
+    if (redirects[i].target_fd < 0 ||
+        redirects[i].target_fd == std::numeric_limits<int>::max()) {
+      return EINVAL;
+    }
+    if (redirects[i].target_fd > max_target) {
+      max_target = redirects[i].target_fd;
+    }
+  }
+  const int safe_base = max_target + 1;
+
+  const bool has_dir = working_dir != nullptr && working_dir[0] != '\0';
+  if (allow_posix_spawn) {
+    AddChdirFn add_chdir = has_dir ? LookupSpawnAddChdir() : nullptr;
+    if (!has_dir || add_chdir != nullptr) {
+      return SpawnWithPosixSpawn(executable, argv, envp, working_dir, add_chdir,
+                                 redirects, num_redirects, safe_base,
+                                 signal_reset, pid_out);
+    }
+  }
+
+  int err_pipe[2] = {-1, -1};
+  if (pipe2(err_pipe, O_CLOEXEC) != 0) {
+    return errno;
+  }
+  if (err_pipe[1] < safe_base) {
+    int moved = fcntl(err_pipe[1], F_DUPFD_CLOEXEC, safe_base);
+    if (moved < 0) {
+      int err = errno;
+      close(err_pipe[0]);
+      close(err_pipe[1]);
+      return err;
+    }
+    close(err_pipe[1]);
+    err_pipe[1] = moved;
+  }
+
+  int sources[kMaxSpawnRedirects];
+  bool need_devnull_ro = false;
+  bool need_devnull_wo = false;
+  for (size_t i = 0; i < num_redirects; i++) {
+    sources[i] = redirects[i].source_fd;
+    if (sources[i] < 0) {
+      if (redirects[i].target_fd == STDIN_FILENO) {
+        need_devnull_ro = true;
+      } else {
+        need_devnull_wo = true;
+      }
+    }
+  }
+
+  sigset_t empty_set;
+  sigemptyset(&empty_set);
+  sigset_t all_set;
+  sigfillset(&all_set);
+  struct sigaction dfl = {};
+  dfl.sa_handler = SIG_DFL;
+  sigemptyset(&dfl.sa_mask);
+
+  // Block signals across `fork` so no parent handler runs in the child before
+  // `sigaction` resets dispositions.
+  sigset_t saved_mask;
+  const bool masked = pthread_sigmask(SIG_SETMASK, &all_set, &saved_mask) == 0;
+  const pid_t pid = fork();
+  if (pid != 0 && masked) {
+    pthread_sigmask(SIG_SETMASK, &saved_mask, nullptr);
+  }
+  if (pid < 0) {
+    int err = errno;
+    close(err_pipe[0]);
+    close(err_pipe[1]);
+    return err;
+  }
+  if (pid == 0) {
+    close(err_pipe[0]);
+    if (setpgid(0, 0) != 0) {
+      WriteErrnoAndExit(err_pipe[1], errno);
+    }
+    if (signal_reset == SignalReset::kAll) {
+      for (int sig = 1; sig < NSIG; sig++) {
+        sigaction(sig, &dfl, nullptr);
+      }
+    } else {
+      for (int sig = 1; sig < NSIG; sig++) {
+        if (sig == SIGPIPE) {
+          sigaction(sig, &dfl, nullptr);
+          continue;
+        }
+        struct sigaction cur = {};
+        if (sigaction(sig, nullptr, &cur) == 0 &&
+            ((cur.sa_flags & SA_SIGINFO) != 0 ||
+             (cur.sa_handler != SIG_IGN && cur.sa_handler != SIG_DFL))) {
+          sigaction(sig, &dfl, nullptr);
+        }
+      }
+    }
+    if (has_dir && chdir(working_dir) != 0) {
+      WriteErrnoAndExit(err_pipe[1], errno);
+    }
+    int devnull_ro = -1;
+    if (need_devnull_ro) {
+      devnull_ro = open("/dev/null", O_RDONLY | O_CLOEXEC);
+      if (devnull_ro < 0 || !MoveAbove(&devnull_ro, safe_base)) {
+        WriteErrnoAndExit(err_pipe[1], errno);
+      }
+    }
+    int devnull_wo = -1;
+    if (need_devnull_wo) {
+      devnull_wo = open("/dev/null", O_WRONLY | O_CLOEXEC);
+      if (devnull_wo < 0 || !MoveAbove(&devnull_wo, safe_base)) {
+        WriteErrnoAndExit(err_pipe[1], errno);
+      }
+    }
+    for (size_t i = 0; i < num_redirects; i++) {
+      if (sources[i] >= 0 && !MoveAbove(&sources[i], safe_base)) {
+        WriteErrnoAndExit(err_pipe[1], errno);
+      }
+    }
+    for (size_t i = 0; i < num_redirects; i++) {
+      const int dst = redirects[i].target_fd;
+      const int src = sources[i] >= 0
+                          ? sources[i]
+                          : (dst == STDIN_FILENO ? devnull_ro : devnull_wo);
+      // `src >= safe_base > dst`, so `dup2` always clears `FD_CLOEXEC`.
+      if (dup2(src, dst) < 0) {
+        WriteErrnoAndExit(err_pipe[1], errno);
+      }
+    }
+    sigprocmask(SIG_SETMASK, &empty_set, nullptr);
+    execve(executable, argv, envp);
+    WriteErrnoAndExit(err_pipe[1], errno);
+  }
+
+  close(err_pipe[1]);
+  int child_err = 0;
+  bool read_failed = false;
+  char* ptr = reinterpret_cast<char*>(&child_err);
+  size_t got = 0;
+  while (got < sizeof(child_err)) {
+    ssize_t n = read(err_pipe[0], ptr + got, sizeof(child_err) - got);
+    if (n > 0) {
+      got += static_cast<size_t>(n);
+    } else if (n == 0) {
+      break;
+    } else if (errno != EINTR) {
+      child_err = errno;
+      read_failed = true;
+      break;
+    }
+  }
+  close(err_pipe[0]);
+  if (read_failed) {
+    kill(-pid, SIGKILL);
+    kill(pid, SIGKILL);
+  }
+  if (read_failed || got > 0) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    const bool have_err = read_failed || got == sizeof(child_err);
+    return (have_err && child_err != 0) ? child_err : EIO;
+  }
+  *pid_out = pid;
+  return 0;
+}
+
+}  // namespace
+
+int SpawnProcessInDir(const char* executable, char* const argv[],
+                      char* const envp[], const char* working_dir,
+                      const FdRedirect* redirects, size_t num_redirects,
+                      SignalReset signal_reset, pid_t* pid_out) {
+  return SpawnProcessInDirImpl(executable, argv, envp, working_dir, redirects,
+                               num_redirects, signal_reset,
+                               /*allow_posix_spawn=*/true, pid_out);
+}
+
+int SpawnProcessInDirForkForTest(const char* executable, char* const argv[],
+                                 char* const envp[], const char* working_dir,
+                                 const FdRedirect* redirects,
+                                 size_t num_redirects, SignalReset signal_reset,
+                                 pid_t* pid_out) {
+  return SpawnProcessInDirImpl(executable, argv, envp, working_dir, redirects,
+                               num_redirects, signal_reset,
+                               /*allow_posix_spawn=*/false, pid_out);
+}
 
 void DisableCoreDumps(pid_t pid) {
   struct rlimit limit = {0, 0};

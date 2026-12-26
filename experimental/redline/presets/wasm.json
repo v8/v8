@@ -19,6 +19,7 @@
       "strategy": "adaptive",
       "params": {
         "weights": {
+          "CpuProfiler": 1,
           "JitOptimize": 6,
           "OsrLoop": 2,
           "TypedArrayOps": 3,
@@ -48,6 +49,7 @@
     "mutators.WasmJsDrive.compile_paths_weight": 1.5,
     "mutators.WasmJsDrive.cross_link_jspi_wrap_chance": 0.2,
     "mutators.WasmJsDrive.cross_link_weight": 1.5,
+    "mutators.WasmJsDrive.debugger_profiler_weight": 0.5,
     "mutators.WasmJsDrive.deserialize_mismatch_chance": 0.2,
     "mutators.WasmJsDrive.edge_arg_chance": 0.45,
     "mutators.WasmJsDrive.exception_natives_chance": 0.25,

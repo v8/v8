@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "experimental/redline/base/file_util.h"
 #include "experimental/redline/exec/execution.h"
 
 namespace redline {
@@ -46,6 +47,9 @@ class ReprlChild {
   // Matches `REPRL_MAX_DATA_SIZE` in Fuzzilli.
   static constexpr size_t kMaxDataSize = size_t{16} << 20;
 
+  // Each child runs in an isolated temporary directory that Redline clears
+  // when the child exits, not between REPRL executions. Relative paths in
+  // `args` or environment variables do not resolve against the caller cwd.
   struct Options {
     std::string executable;
     std::vector<std::string> args;  // without argv[0]
@@ -121,6 +125,8 @@ class ReprlChild {
   void CollectOutput(Execution* result);
 
   Options options_;
+  std::string executable_path_;
+  ScopedTempDirectory scratch_dir_;
   std::vector<std::string> argv_storage_;
   std::vector<std::string> env_storage_;
   std::vector<char*> argv_;

@@ -28,11 +28,17 @@ struct ProcessResult {
   std::string error;        // why it could not be spawned
 };
 
-// `args` without argv[0]; `env` is the complete environment of the child.
+inline constexpr size_t kDefaultMaxStderr = static_cast<size_t>(256) * 1024;
+
+// `args` omits `argv[0]`, and `env` holds the full child environment. When
+// `working_dir` is non-empty, starts the child there. Relative `executable`
+// paths resolve against the caller directory (and update `argv[0]`). Relative
+// paths in `args` and `env` resolve against `working_dir`.
 ProcessResult RunProcess(
     const std::string& executable, const std::vector<std::string>& args,
     const std::vector<std::pair<std::string, std::string>>& env,
-    uint64_t timeout_us, size_t max_stderr = static_cast<size_t>(256) * 1024);
+    uint64_t timeout_us, size_t max_stderr = kDefaultMaxStderr,
+    const std::string& working_dir = "");
 
 }  // namespace redline
 

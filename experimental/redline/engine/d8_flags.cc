@@ -314,6 +314,17 @@ REDLINE_TUNABLE(kFlagsNoShortBuiltinCalls, "flags.no_short_builtin_calls", 0.1,
 REDLINE_TUNABLE(kFlagsStressBackgroundCompile,
                 "flags.stress_background_compile", 0.025, 0, 1,
                 "probability of --stress-background-compile");
+REDLINE_TUNABLE(kFlagsCpuProfiler, "flags.cpu_profiler", 0.05, 0, 1,
+                "probability of --cpu-profiler, together with "
+                "--cpu-profiler-sampling-interval=N");
+REDLINE_TUNABLE(kFlagsCpuProfilerSamplingIntervalMin,
+                "flags.cpu_profiler_sampling_interval_min", 10, 1, 100000,
+                "smallest N of --cpu-profiler-sampling-interval=N in "
+                "microseconds");
+REDLINE_TUNABLE(kFlagsCpuProfilerSamplingIntervalMax,
+                "flags.cpu_profiler_sampling_interval_max", 1000, 1, 100000,
+                "largest N of --cpu-profiler-sampling-interval=N in "
+                "microseconds");
 REDLINE_TUNABLE(kFlagsMaglevAssertStackSize, "flags.maglev_assert_stack_size",
                 0.05, 0, 1,
                 "Maglev and Turbolev profiles: probability of "
@@ -980,6 +991,9 @@ constexpr std::string_view kDeniedTestFlags[] = {
     // test headers.
     "--sandbox-trap-fuzzing",
     "--hole-fuzzing",
+    // Prints profile trees to stdout and enables profiling without the console
+    // sandbox guard.
+    "--cpu-profiler-print",
 };
 
 constexpr std::string_view kDeniedTestFlagPrefixes[] = {
@@ -1223,6 +1237,18 @@ int64_t FlagIntValue(const std::string& flag) {
 bool ContainsFlag(const std::vector<std::string>& list, std::string_view name) {
   return std::any_of(list.begin(), list.end(),
                      [name](const std::string& f) { return f == name; });
+}
+
+bool HasSandboxFixedFlag(const std::vector<std::string>& fixed_args) {
+  return HasFlagName(fixed_args, "--sandbox-fuzzing") ||
+         HasFlagName(fixed_args, "--sandbox-testing") ||
+         HasFlagName(fixed_args, "--sandbox-trap-fuzzing") ||
+         HasFlagName(fixed_args, "--run-as-sandbox-security-poc");
+}
+
+bool HasCpuProfilerFixedFlag(const std::vector<std::string>& fixed_args) {
+  return HasFlagName(fixed_args, "--cpu-profiler") ||
+         HasFlagName(fixed_args, "--cpu-profiler-print");
 }
 
 // Draws the rows of kFuzzilliFlagTable. The Wasm rows need `with_wasm`.
@@ -1704,6 +1730,21 @@ void SanitizeD8FlagsImpl(std::vector<std::string>* flags,
     remove_exact("--stress-lazy");
     remove_exact("--stress-lazy-source-positions");
   }
+  auto remove_name = [&](std::string_view name) {
+    flags->erase(std::remove_if(flags->begin(), flags->end(),
+                                [name](const std::string& flag) {
+                                  return NormalizedName(flag) == name;
+                                }),
+                 flags->end());
+  };
+  if (HasSandboxFixedFlag(fixed_args) || HasCpuProfilerFixedFlag(fixed_args)) {
+    remove_name("--cpu-profiler");
+    remove_name("--cpu-profiler-print");
+    remove_name("--cpu-profiler-sampling-interval");
+  }
+  // Keep standalone `--cpu-profiler-sampling-interval` when no fixed sandbox
+  // or profiler flag removes it, because `console.profile()` and imported
+  // tests use it without `--cpu-profiler`.
   if (has_fixed("--empty-shared-heap")) {
     remove_exact("--shared-strings");
     remove_exact("--shared-string-table");
@@ -2117,6 +2158,14 @@ std::vector<std::string> RandomD8Flags(
   maybe(kFlagsBatterySaverMode, "--battery-saver-mode");
   maybe(kFlagsNoShortBuiltinCalls, "--no-short-builtin-calls");
   maybe(kFlagsStressBackgroundCompile, "--stress-background-compile");
+  if (!HasSandboxFixedFlag(fixed_args) &&
+      !HasCpuProfilerFixedFlag(fixed_args) &&
+      maybe(kFlagsCpuProfiler, "--cpu-profiler")) {
+    const int min_us = kFlagsCpuProfilerSamplingIntervalMin.AsInt();
+    const int max_us =
+        std::max(min_us, kFlagsCpuProfilerSamplingIntervalMax.AsInt());
+    add_value("--cpu-profiler-sampling-interval", min_us, max_us);
+  }
   SanitizeD8Flags(&flags, fixed_args);
   return flags;
 }

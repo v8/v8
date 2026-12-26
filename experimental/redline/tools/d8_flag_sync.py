@@ -47,6 +47,11 @@ import re
 import subprocess
 import sys
 
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+  sys.path.insert(0, _TOOLS_DIR)
+from d8_flag_effect import D8_SHELL_ONLY_FLAGS  # pylint: disable=wrong-import-position
+
 V8_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 DEFAULT_REDLINE = os.path.join(V8_ROOT, 'out', 'redline', 'redline')
@@ -480,10 +485,14 @@ def parse_d8_help_names(help_text):
 
 
 def unknown_d8_flags(names, help_names):
-  """Returns the sorted names of `names` that `help_names` does not have."""
+  """Returns sorted `names` absent from `help_names` and shell-only flags.
+
+  Flags listed in `D8_SHELL_ONLY_FLAGS` count as known.
+  """
+  shell_only = {'--' + name for name in D8_SHELL_ONLY_FLAGS}
   unknown = []
   for name in sorted(names):
-    if name in help_names:
+    if name in help_names or name in shell_only:
       continue
     if name.startswith('--no-') and '--' + name[5:] in help_names:
       continue

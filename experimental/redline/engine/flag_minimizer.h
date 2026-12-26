@@ -23,7 +23,8 @@
 namespace redline {
 
 // Runs a d8 command line in fresh plain processes (no REPRL) and counts the
-// runs that crash with one signature.
+// runs that crash with one signature. Each batch runs in an isolated temporary
+// working directory, so path arguments in `args` must be absolute.
 class PlainCrashRunner {
  public:
   PlainCrashRunner(const TargetOptions& target, CrashSignature signature,

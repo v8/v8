@@ -251,11 +251,20 @@ class FlagsStrategy final : public AmplifyStrategy {
     // uncaught exception, d8 would end every --stress-runs loop after the
     // first run. Then the candidates run on the wrapped program.
     std::string wrapped;
+    ScopedTempDirectory scratch;
+    std::string scratch_err;
+    if (!scratch.Create("redline-amplify", &scratch_err)) {
+      result.note = scratch_err;
+      return result;
+    }
+    const std::string abs_script = AbsolutePath(request.script_path);
     if (s_.wrap) {
       std::vector<std::string> args = request.target.args;
-      args.push_back(request.script_path);
+      args.push_back(abs_script);
       const ProcessResult probe =
-          RunProcess(request.target.executable, args, env, timeout_us);
+          RunProcess(request.target.executable, args, env, timeout_us,
+                     kDefaultMaxStderr, scratch.path());
+      scratch.Clear();
       result.total_processes++;
       const bool throws = probe.started && !probe.timed_out &&
                           probe.signal == 0 && probe.exit_code != 0 &&
@@ -298,9 +307,11 @@ class FlagsStrategy final : public AmplifyStrategy {
         const std::vector<std::string> args =
             ProcessArgs(request.target.args, extra, loops, rng);
         std::vector<std::string> with_script(args);
-        with_script.push_back(request.script_path);
+        with_script.push_back(abs_script);
         const ProcessResult run =
-            RunProcess(request.target.executable, with_script, env, timeout_us);
+            RunProcess(request.target.executable, with_script, env, timeout_us,
+                       kDefaultMaxStderr, scratch.path());
+        scratch.Clear();
         result.total_processes++;
         if (!run.started) {
           result.note = "cannot start d8: " + run.error;

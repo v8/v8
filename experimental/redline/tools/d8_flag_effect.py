@@ -38,7 +38,8 @@ DEFAULT_D8 = os.environ.get('REDLINE_D8',
                             os.path.join(V8_ROOT, 'out', 'fuzzbuild', 'd8'))
 DEFAULT_PRESETS = ('maglev', 'turbolev', 'fuzzilli')
 DEFAULT_TIMEOUT_SEC = 30.0
-D8_SHELL_ONLY_FLAGS = frozenset(('omit-quit', 'expose-fast-api'))
+D8_SHELL_ONLY_FLAGS = frozenset(
+    ('omit-quit', 'expose-fast-api', 'cpu-profiler', 'cpu-profiler-print'))
 CONTRADICTION_LINE = re.compile(
     r'(Flag processing error:.*|.*Contradictory.*|'
     r'Warning: resetting flag .*|Error: .*|.*Cycle in flag implications.*)')

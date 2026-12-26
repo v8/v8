@@ -7,14 +7,15 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
-#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <iterator>
 
+#include "experimental/redline/base/file_util.h"
 #include "experimental/redline/base/subprocess.h"
 #include "experimental/redline/base/time_util.h"
 
@@ -23,7 +24,7 @@ namespace redline {
 ProcessResult RunProcess(
     const std::string& executable, const std::vector<std::string>& args,
     const std::vector<std::pair<std::string, std::string>>& env,
-    uint64_t timeout_us, size_t max_stderr) {
+    uint64_t timeout_us, size_t max_stderr, const std::string& working_dir) {
   ProcessResult result;
   int err_pipe[2];
   if (pipe2(err_pipe, O_CLOEXEC) != 0) {
@@ -31,9 +32,13 @@ ProcessResult RunProcess(
     return result;
   }
 
+  const std::string spawn_executable =
+      (working_dir.empty() || executable.empty() || executable[0] == '/')
+          ? executable
+          : AbsolutePath(executable);
   std::vector<std::string> argv_storage;
   argv_storage.reserve(args.size() + 1);
-  argv_storage.push_back(executable);
+  argv_storage.push_back(spawn_executable);
   argv_storage.insert(argv_storage.end(), args.begin(), args.end());
   std::vector<char*> argv;
   argv.reserve(argv_storage.size() + 1);
@@ -56,37 +61,20 @@ ProcessResult RunProcess(
   }
   envp.push_back(nullptr);
 
-  posix_spawn_file_actions_t actions;
-  posix_spawn_file_actions_init(&actions);
-  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                   O_RDONLY, 0);
-  posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null",
-                                   O_WRONLY, 0);
-  posix_spawn_file_actions_adddup2(&actions, err_pipe[1], STDERR_FILENO);
-
-  posix_spawnattr_t attr;
-  posix_spawnattr_init(&attr);
-  sigset_t empty_set;
-  sigemptyset(&empty_set);
-  posix_spawnattr_setsigmask(&attr, &empty_set);
-  sigset_t default_set;
-  sigfillset(&default_set);
-  posix_spawnattr_setsigdefault(&attr, &default_set);
-  posix_spawnattr_setpgroup(&attr, 0);
-  posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK |
-                                      POSIX_SPAWN_SETSIGDEF |
-                                      POSIX_SPAWN_SETPGROUP);
-
+  const FdRedirect redirects[] = {
+      {-1, STDIN_FILENO},
+      {-1, STDOUT_FILENO},
+      {err_pipe[1], STDERR_FILENO},
+  };
   pid_t pid = 0;
   const Stopwatch clock;
-  const int rc = posix_spawn(&pid, executable.c_str(), &actions, &attr,
-                             argv.data(), envp.data());
-  posix_spawn_file_actions_destroy(&actions);
-  posix_spawnattr_destroy(&attr);
+  const int rc = SpawnProcessInDir(
+      spawn_executable.c_str(), argv.data(), envp.data(), working_dir.c_str(),
+      redirects, std::size(redirects), SignalReset::kAll, &pid);
   close(err_pipe[1]);
   if (rc != 0) {
     close(err_pipe[0]);
-    result.error = std::string("posix_spawn: ") + strerror(rc);
+    result.error = std::string("SpawnProcessInDir: ") + strerror(rc);
     return result;
   }
   DisableCoreDumps(pid);

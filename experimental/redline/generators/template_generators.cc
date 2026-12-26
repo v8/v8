@@ -1436,6 +1436,139 @@ GEN(JsonRoundTrip) {
   return true;
 }
 
+// --- CpuProfiler ------------------------------------------------------------
+
+REDLINE_TUNABLE(kCpuProfilerEndChance, "generators.CpuProfiler.end_chance", 0.5,
+                0, 1,
+                "probability of ending the profile with console.profileEnd()");
+REDLINE_TUNABLE(kCpuProfilerMaxSamples, "generators.CpuProfiler.max_samples", 3,
+                1, 16, "most d8.profiler.triggerSample() calls per block");
+REDLINE_TUNABLE(kCpuProfilerCallChance, "generators.CpuProfiler.call_chance",
+                0.7, 0, 1,
+                "probability of calling a visible function or builtin while "
+                "profiling");
+REDLINE_TUNABLE(kCpuProfilerLoopChance, "generators.CpuProfiler.loop_chance",
+                0.5, 0, 1,
+                "probability of running the sampled work in a bounded loop");
+REDLINE_TUNABLE(kCpuProfilerMaxLoopIters,
+                "generators.CpuProfiler.max_loop_iters", 100, 1, 1000,
+                "most iterations in the sampled loop");
+REDLINE_TUNABLE(kCpuProfilerLabelChance, "generators.CpuProfiler.label_chance",
+                0.3, 0, 1,
+                "probability of passing a label to console.profile()");
+
+// Starts the CPU profiler, runs optional guarded work, and collects samples.
+// When `end_chance` passes, installs `setOnProfileEndListener` and sets
+// `ready` in one sequence expression before `console.profileEnd()`.
+// Otherwise, `d8` stops and disposes the profiler at execution end without
+// writing `v8.prof`.
+GEN(CpuProfiler) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto is_object = [&](Expression* expr, Expression* copy) {
+    return mk::Logical(
+        t, LogicalOp::kAnd,
+        mk::Binary(t, BinaryOp::kStrictEq, mk::Unary(t, UnaryOp::kTypeof, expr),
+                   mk::Str(t, "object")),
+        mk::Binary(t, BinaryOp::kStrictNotEq, copy, mk::Null(t)));
+  };
+  auto is_function = [&](Expression* expr) {
+    return mk::Binary(t, BinaryOp::kStrictEq,
+                      mk::Unary(t, UnaryOp::kTypeof, expr),
+                      mk::Str(t, "function"));
+  };
+  auto d8_profiler = [&]() {
+    return mk::Member(t, mk::Id(t, "d8"), "profiler");
+  };
+  auto profile_args = [&](bool with_label) -> std::vector<Expression*> {
+    if (with_label) {
+      return {mk::Str(t, "cpu")};
+    }
+    return {};
+  };
+
+  const bool end_profile = r.Chance(kCpuProfilerEndChance());
+  const bool with_label = r.Chance(kCpuProfilerLabelChance());
+  const int samples = 1 + r.SmallCount(kCpuProfilerMaxSamples.AsInt() - 1);
+
+  Expression* guard = mk::Logical(
+      t, LogicalOp::kAnd,
+      mk::Logical(t, LogicalOp::kAnd,
+                  is_object(mk::Id(t, "d8"), mk::Id(t, "d8")),
+                  is_object(d8_profiler(), d8_profiler())),
+      mk::Logical(t, LogicalOp::kAnd,
+                  is_object(mk::Id(t, "console"), mk::Id(t, "console")),
+                  is_function(mk::Member(t, mk::Id(t, "console"), "profile"))));
+  if (end_profile) {
+    guard = mk::Logical(
+        t, LogicalOp::kAnd, guard,
+        is_function(mk::Member(t, d8_profiler(), "setOnProfileEndListener")));
+  }
+
+  Statements work;
+  std::string_view ready_name;
+  if (end_profile) {
+    ready_name = ctx.builder.FreshName("prof_ok");
+    std::string_view param = ctx.builder.FreshName("p");
+    work.push_back(mk::ExprStmt(
+        t, mk::Seq(
+               t, {mk::CallMethod(t, d8_profiler(), "setOnProfileEndListener",
+                                  {mk::ArrowExpr(t, {param},
+                                                 mk::Member(t, mk::Id(t, param),
+                                                            "length"))}),
+                   mk::Assign(t, mk::Id(t, ready_name), mk::Bool(t, true))})));
+  }
+  work.push_back(
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, "console"), "profile",
+                                     profile_args(with_label))));
+
+  Statements sampled;
+  if (r.Chance(kCpuProfilerCallChance())) {
+    Expression* call = nullptr;
+    if (Identifier* fn = cg.Variable(JsType::kFunction)) {
+      call = cg.CallWithArguments(fn);
+    } else {
+      call = cg.BuiltinCall();
+    }
+    if (call != nullptr) {
+      sampled.push_back(Guarded(ctx, {mk::ExprStmt(t, call)}));
+    }
+  }
+  if (r.Chance(kCpuProfilerLoopChance()) && !sampled.empty()) {
+    const int iters =
+        static_cast<int>(r.Range(1, kCpuProfilerMaxLoopIters.AsInt()));
+    std::string_view idx = ctx.builder.FreshName("pi");
+    work.push_back(mk::CountedLoop(t, idx,
+                                   mk::Num(t, static_cast<double>(iters)),
+                                   mk::Block(t, std::move(sampled))));
+  } else {
+    PushAll(&work, sampled);
+  }
+  for (int i = 0; i < samples; i++) {
+    work.push_back(Guarded(
+        ctx, {mk::ExprStmt(
+                 t, mk::CallMethod(t, d8_profiler(), "triggerSample", {}))}));
+  }
+
+  Statements block;
+  if (end_profile) {
+    block.push_back(mk::Let(t, ready_name, mk::Bool(t, false)));
+    Statements fin = {mk::If(
+        t, mk::Id(t, ready_name),
+        mk::Block(
+            t, {Guarded(ctx, {mk::ExprStmt(
+                                 t, mk::CallMethod(
+                                        t, mk::Id(t, "console"), "profileEnd",
+                                        profile_args(with_label)))})}))};
+    block.push_back(
+        mk::Try(t, std::move(work), ctx.builder.FreshName("e"), {}, &fin));
+  } else {
+    block.push_back(Guarded(ctx, std::move(work)));
+  }
+  Push(out, mk::If(t, guard, mk::Block(t, std::move(block))));
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -1470,6 +1603,11 @@ std::vector<ShapesGenerator> TemplateGenerators() {
        "JSON.stringify(v), sometimes one character changed, guarded "
        "JSON.parse of the texts",
        0.4, kNoRequirement, GenJsonRoundTrip},
+      {"CpuProfiler",
+       "console.profile(), optional guarded call or loop, "
+       "d8.profiler.triggerSample(), and optional listener-guarded "
+       "console.profileEnd()",
+       0.4, kNoRequirement, GenCpuProfiler},
   };
 }
 
