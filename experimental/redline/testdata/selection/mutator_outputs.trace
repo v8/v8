@@ -128,3 +128,8 @@ EqualConstruction	1	2b07d353b976790e	construction `{x: 1, y: "two"}` -> `Object.
 EqualConstruction	2	2b07d353b976790e	construction `{x: 1, y: "two"}` -> `Object.fromEntries([["x", 1], ["y", "two"]])`	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = Object.fromEntr
 EqualConstruction	3	2b07d353b976790e	construction `{x: 1, y: "two"}` -> `Object.fromEntries([["x", 1], ["y", "two"]])`	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = Object.fromEntr
 EqualConstruction	4	2b07d353b976790e	construction `{x: 1, y: "two"}` -> `Object.fromEntries([["x", 1], ["y", "two"]])`	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = Object.fromEntr
+SyntaxInvalid	0	6ac0c175b6166943	lifted statement into guarded GeneratorFunction (1 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SyntaxInvalid	1	e9f72a08c36d17ab	lifted statement into guarded Function (3 edit(s))	try {   new Function("constructor \\u006e = 42 ; v ;"); } catch {} let
+SyntaxInvalid	2	fe085e3f8e46f3d3	lifted statement into guarded import (3 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SyntaxInvalid	3	a7f38c425d0fb60d	lifted statement into guarded GeneratorFunction (2 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SyntaxInvalid	4	2d9b31b3e6edb974	lifted statement into guarded GeneratorFunction (2 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

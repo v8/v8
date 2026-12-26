@@ -48,6 +48,7 @@
 #include "experimental/redline/commands/selftest_modules.h"
 #include "experimental/redline/commands/selftest_selection.h"
 #include "experimental/redline/commands/selftest_self_diff.h"
+#include "experimental/redline/commands/selftest_syntax_invalid.h"
 #include "experimental/redline/commands/selftest_v8_wasm_gen.h"
 #include "experimental/redline/commands/selftest_wasm_builtins.h"
 #include "experimental/redline/commands/selftest_wasm_control.h"
@@ -8532,6 +8533,7 @@ int RunSelftest(const Flags& flags) {
   RunWasmJsDriveChecks(&checker);
   RunWasmModuleEditChecks(&checker);
   RunWasmInvalidChecks(&checker);
+  RunSyntaxInvalidChecks(&checker);
   RunWasmOpcodeCoverageChecks(&checker);
   RunCoverageChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());

@@ -237,6 +237,7 @@ The calls then use the receiver (`o.m()`, `get.call(o)`, `new C()`). Thus `this`
 A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `JitCompound`, `WasmInsert`, `WasmJsDrive`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`).
 Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
 `WasmInvalid` has weight 0 by default and writes a typed invalid `WasmBytesLiteral` inside a guarded try block (`wasm/invalid_edit.h`).
+`SyntaxInvalid` has weight 0 by default and inserts or edits mutated JavaScript source strings inside guarded dynamic parse calls (`mutators/syntax_invalid.h`).
 `WasmInsert` has weight 0 by default and inserts typed instruction sequences into reachable points of one `WasmBytesLiteral` function body.
 It inserts void sequences, transforms the stack top, replaces leaf values or wraps a contiguous instruction span in a control block.
 Each candidate edit goes through `CheckFunctionBody` before `WasmInsert` accepts it.
@@ -731,7 +732,7 @@ Each built-in preset sets `prelude.on_demand` to 1, `explore.timeout_factor` to 
 | `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | the same mutators and generators as `maglev`, and `TurboshaftConstant` and `TurboshaftConstantDecl` |
 | `fuzzilli` | random flags from the `fuzzilli` profile (including tier flags) | JIT, deoptimization, OSR, elements-kind and shape generators |
 | `runtime` | `--no-turbofan --no-maglev --no-sparkplug`, and random flags from the `runtime` profile | property, `PropertyDelete`, enumeration, iteration, elements-kind, constructor, prototype, proxy, freeze, shape, and GC generators. Core JIT generators are off. |
-| `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice` and `Combine` |
+| `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice`, `Combine` and `SyntaxInvalid` |
 | `builtins` | random flags from the `runtime` profile | discovered-API, builtin-call, method-call, string, typed-array, collection and worker generators |
 | `wasm` | random flags from the `fuzzilli-wasm` profile | `WasmModule`, `V8WasmModule`, JIT, OSR, and typed-array generators, plus `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, and `WasmInvalid` |
 | `modules` | `--bundle --js-defer-import-eval --js-import-bytes --future`, and random flags from the `fuzzilli` profile | `ModuleGraph`, `DynamicImport`, async, promise, JIT, object, class and closure generators |

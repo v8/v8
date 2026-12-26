@@ -28,6 +28,7 @@
 #include "experimental/redline/mutators/module_mutators.h"
 #include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/mutators/probing.h"
+#include "experimental/redline/mutators/syntax_invalid.h"
 #include "experimental/redline/mutators/wasm_insert.h"
 #include "experimental/redline/mutators/wasm_invalid.h"
 #include "experimental/redline/mutators/wasm_js_drive.h"
@@ -5648,6 +5649,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<TurboshaftConstantMutator>());
   add(std::make_unique<ValueRoundTripMutator>());
   add(std::make_unique<EqualConstructionMutator>());
+  add(std::make_unique<SyntaxInvalidMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(
