@@ -526,6 +526,7 @@ Environment::Environment() {
       {"MajorGCForCompilerTesting", 0, T::kUnknown},
       {"SetDispatchTableGCInterval", 1, T::kNumber},
       {"VerifyType", 1, T::kUnknown},
+      {"HeapObjectVerify", 1, T::kUnknown},
   };
 
   property_names_ = {"a",

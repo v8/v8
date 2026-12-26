@@ -5540,6 +5540,61 @@ void CheckEs2025Closures(Checker* checker) {
       no_dead_string_natives,
       no_dead_string_natives ? "" : "disabled string intrinsic still listed");
 
+  const bool has_heap_verify_native = std::any_of(
+      env.natives().begin(), env.natives().end(), [](const NativeFunction& f) {
+        return f.name == "HeapObjectVerify" && f.args == 1 &&
+               f.arg_type == JsType::kUnknown;
+      });
+  checker->Check("environment: natives list HeapObjectVerify",
+                 has_heap_verify_native,
+                 has_heap_verify_native ? "" : "missing HeapObjectVerify");
+
+  bool hov_emits = false;
+  bool hov_nonative_ok = true;
+  if (Generator* g = generators->Find("HeapObjectVerify")) {
+    for (uint64_t i = 0; i < 20; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + 10750 + i);
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.max_depth = 0;
+      ctx.natives = true;
+      ctx.Declare("seed_val", JsType::kObject);
+      ctx.out = &tree->root()->body;
+      if (g->Generate(ctx, ctx.out)) {
+        const std::string src = fast::Print(tree->root());
+        if (src.find("%HeapObjectVerify(seed_val)") != std::string::npos) {
+          hov_emits = true;
+        }
+      }
+      auto tree2 = std::make_unique<fast::Tree>();
+      tree2->set_root(tree2->New<fast::Program>());
+      Random rng2(kSeed + 10770 + i);
+      Builder b2(tree2.get(), &rng2, &env);
+      GenContext ctx2(b2, *generators, env);
+      ctx2.max_depth = 0;
+      ctx2.natives = false;
+      ctx2.Declare("seed_val", JsType::kObject);
+      ctx2.out = &tree2->root()->body;
+      if (g->Generate(ctx2, ctx2.out) || !tree2->root()->body.empty()) {
+        hov_nonative_ok = false;
+      }
+    }
+  }
+  auto nc_out = sample("NativeCall", 300, 10790, &ok, &err);
+  const bool nc_has_hov = ok && any_has(nc_out, "%HeapObjectVerify(");
+  checker->Check(
+      "HeapObjectVerify: emits on visible values, skips when natives=false, "
+      "and NativeCall reaches it",
+      hov_emits && hov_nonative_ok && nc_has_hov,
+      (hov_emits && hov_nonative_ok && nc_has_hov)
+          ? ""
+          : (!hov_emits ? "missing %HeapObjectVerify(seed_val)"
+                        : (!hov_nonative_ok
+                               ? "emitted when ctx.natives is false"
+                               : "NativeCall did not emit %HeapObjectVerify")));
+
   auto sops = sample("StringOps", 120, 10700, &ok, &err);
   const bool sops_ok = ok && any_has(sops, "%ConstructInternalizedString(") &&
                        any_has(sops, "%ConstructThinString(") &&

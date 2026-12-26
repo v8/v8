@@ -2150,6 +2150,19 @@ bool GenVerifyType(GenContext& ctx, CodeGen& cg, Statements* out) {
   return true;
 }
 
+// Emits `%HeapObjectVerify(v)` on a visible value to check V8 heap invariants.
+bool GenHeapObjectVerify(GenContext& ctx, CodeGen& cg, Statements* out) {
+  if (!ctx.natives) {
+    return false;
+  }
+  Identifier* value = cg.Variable();
+  if (value == nullptr) {
+    return false;
+  }
+  Push(out, cg.Stmt(mk::Native(T(ctx), "HeapObjectVerify", {value})));
+  return true;
+}
+
 }  // namespace
 
 bool NativeArgumentsFor(CodeGen& cg, std::string_view name,
@@ -2278,6 +2291,8 @@ void AddValueGenerators(const AddGeneratorFn& add) {
       "%SetDispatchTableGCInterval(n) / gc({type, execution})",
       0.5, kNoRequirement, GenGcNative);
   add("VerifyType", "%VerifyType(v)", 0.3, kNoRequirement, GenVerifyType);
+  add("HeapObjectVerify", "%HeapObjectVerify(v)", 0.3, kNoRequirement,
+      GenHeapObjectVerify);
   add("SpecialValueDecl",
       "let v = %GetHoleNaN() / %ConstructThinString(s) / %WasmStruct() ...", 1,
       kNoRequirement, GenSpecialValueDecl);
