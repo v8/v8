@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <string>
 
 #include "absl/container/flat_hash_map.h"
@@ -21,6 +22,7 @@
 #include "experimental/redline/fast/printer.h"
 #include "experimental/redline/fast/requirements.h"
 #include "experimental/redline/generators/codegen.h"
+#include "experimental/redline/generators/sandbox_generators.h"
 #include "experimental/redline/generators/values_generators.h"
 #include "experimental/redline/mutators/explore.h"
 #include "experimental/redline/mutators/fixup.h"
@@ -5574,6 +5576,48 @@ class EqualConstructionMutator final : public Mutator {
   }
 };
 
+// Inserts `Sandbox` memory API calls where a non-primitive variable is visible.
+class SandboxMutateMutator final : public Mutator {
+ public:
+  SandboxMutateMutator()
+      : Mutator("SandboxMutate",
+                "inserts Sandbox memory API calls for a visible object", 0,
+                false, 1) {}
+
+  bool Mutate(Builder& b, MutationContext& ctx) override {
+    if (ctx.generators == nullptr || ctx.env == nullptr) {
+      return false;
+    }
+    std::vector<Builder::Slot> eligible;
+    for (const Builder::Slot& slot : b.InsertionSlots()) {
+      std::optional<bool> has_arguments;
+      for (const Variable& v : b.VisibleAtSlot(slot)) {
+        if (v.name == "arguments" && !has_arguments.has_value()) {
+          has_arguments = b.ContextAtSlot(slot).has_arguments;
+        }
+        if (IsSandboxTargetVariable(v, has_arguments.value_or(true))) {
+          eligible.push_back(slot);
+          break;
+        }
+      }
+    }
+    if (eligible.empty()) {
+      return false;
+    }
+    const Builder::Slot slot = b.rng().Pick(eligible);
+    GenContext gen = ContextForSlot(b, slot, ctx);
+    CodeGen cg(gen);
+    std::vector<Statement*> out;
+    gen.out = &out;
+    if (!GenSandboxCorrupt(gen, cg, &out) || out.empty()) {
+      return false;
+    }
+    b.InsertAll(slot, out);
+    ctx.detail = "inserted Sandbox memory mutation";
+    return true;
+  }
+};
+
 }  // namespace
 
 // --- MutatorSet
@@ -5650,6 +5694,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<ValueRoundTripMutator>());
   add(std::make_unique<EqualConstructionMutator>());
   add(std::make_unique<SyntaxInvalidMutator>());
+  add(std::make_unique<SandboxMutateMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(

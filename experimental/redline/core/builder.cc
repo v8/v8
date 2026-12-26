@@ -776,25 +776,34 @@ Builder::Context Builder::ContextAt(Node* node) {
         break;
       }
       case NodeKind::kPropertyDefinition:
-        if (!code_boundary && child == n->Cast<PropertyDefinition>()->value) {
-          c.in_class_field = true;
-          c.in_method = true;  // super.x is allowed in field initializers
+        if (child == n->Cast<PropertyDefinition>()->value) {
           c.strict = true;
-          c.in_function = false;
-          c.static_member = n->Cast<PropertyDefinition>()->is_static;
-          c.class_this = true;
-          code_boundary = true;
-          this_boundary = true;
+          if (!code_boundary) {
+            c.in_class_field = true;
+            c.in_function = false;
+            code_boundary = true;
+          }
+          // Field initializers bind `this` and forbid `arguments` in nested
+          // arrows.
+          if (!this_boundary) {
+            c.in_method = true;  // super.x is allowed in field initializers
+            c.static_member = n->Cast<PropertyDefinition>()->is_static;
+            c.class_this = true;
+            this_boundary = true;
+          }
         }
         break;
       case NodeKind::kStaticBlock:
+        c.strict = true;
         if (!code_boundary) {
           c.in_static_block = true;
+          code_boundary = true;
+        }
+        // Static blocks bind `this` and forbid `arguments` in nested arrows.
+        if (!this_boundary) {
           c.in_method = true;
-          c.strict = true;
           c.static_member = true;
           c.class_this = true;
-          code_boundary = true;
           this_boundary = true;
         }
         break;

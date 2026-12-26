@@ -33,6 +33,7 @@
 #include "experimental/redline/corpus/corpus.h"
 #include "experimental/redline/engine/amplifier.h"
 #include "experimental/redline/engine/config.h"
+#include "experimental/redline/engine/d8_flags.h"
 #include "experimental/redline/engine/fuzzer.h"
 #include "experimental/redline/engine/prelude.h"
 #include "experimental/redline/engine/stages.h"
@@ -7238,6 +7239,216 @@ void CheckDefinePropertyElementKey(Checker* checker) {
       keys_ok && checked == 40,
       keys_ok ? StringPrintf("%d calls checked", checked) : detail);
 }
+void CheckSandboxComponents(Checker* checker) {
+  TunableRegistry::Instance().Reset();
+  const Environment& env = Environment::Default();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  Generator* gen = generators->Find("SandboxCorrupt");
+  Mutator* mut = mutators->Find("SandboxMutate");
+  checker->Check(
+      "sandbox: default weights of SandboxCorrupt and SandboxMutate "
+      "are 0",
+      gen != nullptr && mut != nullptr && gen->weight() == 0.0 &&
+          mut->weight() == 0.0,
+      "");
+  if (gen == nullptr || mut == nullptr) {
+    return;
+  }
+
+  std::string v8_err;
+  const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+  std::unique_ptr<SyntaxChecker> syntax =
+      v8_ok ? std::make_unique<SyntaxChecker>() : nullptr;
+
+  std::string perr;
+  auto prim_prog =
+      Program::Parse("let x = 1; let s = 'a'; let b = true;", Lineage{}, &perr);
+  bool prim_noop = v8_ok && prim_prog != nullptr;
+  for (int i = 0; i < 50 && prim_noop; i++) {
+    Random rng(kSeed + 9100 + static_cast<uint64_t>(i));
+    if (ApplyMutation(*mut, *prim_prog, nullptr, rng, env, *generators, 1,
+                      nullptr) != nullptr) {
+      prim_noop = false;
+    }
+  }
+  checker->Check(
+      "sandbox: SandboxMutate is a no-op with only primitive "
+      "variables",
+      prim_noop, v8_ok ? perr : v8_err);
+
+  auto obj_prog =
+      Program::Parse("const obj = {a: 1}; obj.a;", Lineage{}, &perr);
+  bool obj_ok = v8_ok && obj_prog != nullptr;
+  int produced = 0;
+  bool saw_u8 = false;
+  bool saw_u16 = false;
+  bool saw_u32 = false;
+  bool saw_fn = false;
+  bool saw_copy = false;
+  bool saw_type = false;
+  std::string detail;
+  for (int i = 0; i < 200 && obj_ok; i++) {
+    Random rng(kSeed + 9200 + static_cast<uint64_t>(i));
+    std::unique_ptr<fast::Tree> mutated = ApplyMutation(
+        *mut, *obj_prog, nullptr, rng, env, *generators, 1, nullptr);
+    if (mutated == nullptr) {
+      obj_ok = false;
+      detail = "unexpected no-op";
+      break;
+    }
+    const std::string src = fast::Print(mutated->root());
+    if (src.find("Sandbox") == std::string::npos ||
+        !syntax->Accepts(src, &perr)) {
+      obj_ok = false;
+      detail = perr.empty() ? "missing Sandbox call" : perr;
+      break;
+    }
+    produced++;
+    saw_u8 = saw_u8 || src.find("setUint8") != std::string::npos;
+    saw_u16 = saw_u16 || src.find("setUint16") != std::string::npos;
+    saw_u32 = saw_u32 || src.find("setUint32") != std::string::npos;
+    saw_fn =
+        saw_fn || src.find("setFunctionCodeToBuiltin") != std::string::npos;
+    saw_copy = saw_copy || src.find("copyWithin") != std::string::npos;
+    saw_type = saw_type ||
+               src.find("getInstanceTypeIdOfObjectAt") != std::string::npos;
+  }
+  checker->Check(
+      "sandbox: SandboxMutate emits valid code covering all widths and paths",
+      obj_ok && saw_u8 && saw_u16 && saw_u32 && saw_fn && saw_copy && saw_type,
+      obj_ok ? StringPrintf("%d produced, u8=%d u16=%d u32=%d fn=%d copy=%d "
+                            "type=%d",
+                            produced, saw_u8, saw_u16, saw_u32, saw_fn,
+                            saw_copy, saw_type)
+             : detail);
+
+  std::string terr;
+  const bool zero_set =
+      TunableRegistry::Instance().Set(
+          "generators.SandboxCorrupt.bitflip_weight", 0.0, &terr) &&
+      TunableRegistry::Instance().Set(
+          "generators.SandboxCorrupt.increment_weight", 0.0, &terr) &&
+      TunableRegistry::Instance().Set(
+          "generators.SandboxCorrupt.replace_weight", 0.0, &terr) &&
+      TunableRegistry::Instance().Set(
+          "generators.SandboxCorrupt.function_code_weight", 0.0, &terr);
+  bool zero_empty = zero_set;
+  if (zero_empty) {
+    auto empty_prog = Program::Parse("", Lineage{}, &perr);
+    zero_empty = empty_prog != nullptr;
+    if (zero_empty) {
+      std::unique_ptr<fast::Tree> tree = empty_prog->CopyTree();
+      Random rng(kSeed + 9300);
+      Builder builder(tree.get(), &rng, &env);
+      GenContext gctx = MakeGenContext(builder, builder.RandomInsertionSlot(),
+                                       *generators, env);
+      std::vector<fast::Statement*> stmts;
+      zero_empty = !gen->Generate(gctx, &stmts) && stmts.empty();
+    }
+  }
+  TunableRegistry::Instance().Reset();
+  checker->Check("sandbox: SandboxCorrupt emits nothing when all weights are 0",
+                 zero_empty, terr);
+
+  bool empty_ok = v8_ok;
+  std::string empty_err;
+  auto empty_seed = Program::Parse("", Lineage{}, &perr);
+  empty_ok = empty_ok && empty_seed != nullptr;
+  for (int i = 0; i < 40 && empty_ok; i++) {
+    std::unique_ptr<fast::Tree> tree = empty_seed->CopyTree();
+    Random rng(kSeed + 9400 + static_cast<uint64_t>(i));
+    Builder builder(tree.get(), &rng, &env);
+    const Builder::Slot slot = builder.RandomInsertionSlot();
+    GenContext gctx = MakeGenContext(builder, slot, *generators, env);
+    std::vector<fast::Statement*> stmts;
+    if (!gen->Generate(gctx, &stmts) || stmts.empty()) {
+      empty_ok = false;
+      empty_err = "no output on empty program";
+      break;
+    }
+    builder.InsertAll(slot, stmts);
+    const std::string src = fast::Print(tree->root());
+    if (src.find("Sandbox") == std::string::npos ||
+        !syntax->Accepts(src, &perr)) {
+      empty_ok = false;
+      empty_err = perr.empty() ? "missing Sandbox call" : perr;
+      break;
+    }
+  }
+  checker->Check("sandbox: SandboxCorrupt emits valid code on an empty program",
+                 empty_ok, empty_err);
+
+  bool args_ok = v8_ok;
+  std::string args_err;
+  for (const char* code : {
+           "(function() { void arguments; return class { static {} }; });",
+           "(function() { void arguments; return class { f = () => {}; }; });",
+           "(function() { void arguments; return class { static { () => {}; }; "
+           "}; });",
+       }) {
+    auto p = Program::Parse(code, Lineage{}, &perr);
+    if (p == nullptr) {
+      args_ok = false;
+      args_err = perr;
+      break;
+    }
+    for (int i = 0; i < 100 && args_ok; i++) {
+      Random rng(kSeed + 9500 + static_cast<uint64_t>(i));
+      std::unique_ptr<fast::Tree> mutated =
+          ApplyMutation(*mut, *p, nullptr, rng, env, *generators, 1, nullptr);
+      if (mutated == nullptr) continue;
+      const std::string src = fast::Print(mutated->root());
+      if (!syntax->Accepts(src, &perr)) {
+        args_ok = false;
+        args_err = perr;
+        break;
+      }
+    }
+    // Verify `SandboxCorrupt` avoids `arguments` inside restricted slots.
+    bool checked_restricted = false;
+    for (int i = 0; i < 20 && args_ok; i++) {
+      std::unique_ptr<fast::Tree> copy = p->CopyTree();
+      Random crng(kSeed + 9700 + static_cast<uint64_t>(i));
+      Builder cb(copy.get(), &crng, &env);
+      for (const Builder::Slot& cs : cb.InsertionSlots()) {
+        if (cb.ContextAtSlot(cs).has_arguments) continue;
+        bool has_args_binding = false;
+        for (const Variable& v : cb.VisibleAtSlot(cs)) {
+          if (v.name == "arguments") {
+            has_args_binding = true;
+            break;
+          }
+        }
+        if (!has_args_binding) continue;
+        GenContext gctx = MakeGenContext(cb, cs, *generators, env);
+        std::vector<fast::Statement*> stmts;
+        if (!gen->Generate(gctx, &stmts) || stmts.empty()) {
+          args_ok = false;
+          args_err = "no output in restricted slot";
+          break;
+        }
+        cb.InsertAll(cs, stmts);
+        const std::string src = fast::Print(copy->root());
+        if (!syntax->Accepts(src, &perr)) {
+          args_ok = false;
+          args_err = perr;
+          break;
+        }
+        checked_restricted = true;
+        break;
+      }
+    }
+    if (args_ok && !checked_restricted) {
+      args_ok = false;
+      args_err = "no restricted slot with arguments binding found";
+    }
+  }
+  checker->Check(
+      "sandbox: skips arguments in static blocks and field-initializer arrows",
+      args_ok, args_err);
+}
+
 }  // namespace
 
 void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
@@ -7312,6 +7523,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckValueMutators(checker);
   CheckBoundedCallArguments(checker);
   CheckDefinePropertyElementKey(checker);
+  CheckSandboxComponents(checker);
 }
 
 void RunNodeKindChecks(Checker* checker) {
@@ -7407,6 +7619,64 @@ void RunPresetChecks(Checker* checker) {
           ("presets: the full dump of " + BaseName(path) + " loads again")
               .c_str(),
           loads_again, dump_error);
+      JsonValue dump_json;
+      std::string parse_err;
+      const bool parsed_dump = JsonValue::Parse(dump, &dump_json, &parse_err);
+      checker->Check(
+          ("presets: the full dump of " + BaseName(path) + " parses").c_str(),
+          parsed_dump, parse_err);
+      if (parsed_dump) {
+        const JsonValue& sel = dump_json.Get("selection");
+        const double gen_w = sel.Get("generators")
+                                 .Get("params")
+                                 .Get("weights")
+                                 .GetNumber("SandboxCorrupt", -1.0);
+        const double mut_w = sel.Get("mutators")
+                                 .Get("params")
+                                 .Get("weights")
+                                 .GetNumber("SandboxMutate", -1.0);
+        const double wasm_w = sel.Get("generators")
+                                  .Get("params")
+                                  .Get("weights")
+                                  .GetNumber("WasmModule", -1.0);
+        bool has_sbx_fuzz = false;
+        bool has_any_sbx_flag = false;
+        if (dump_json.Get("d8_args").is_array()) {
+          for (const JsonValue& f : dump_json.Get("d8_args").as_array()) {
+            if (!f.is_string()) continue;
+            std::string name(D8FlagName(f.as_string()));
+            std::replace(name.begin(), name.end(), '_', '-');
+            if (name == "--sandbox-fuzzing") has_sbx_fuzz = true;
+            if (name == "--sandbox-fuzzing" || name == "--sandbox-testing" ||
+                name == "--sandbox-trap-fuzzing" ||
+                name == "--expose-memory-corruption-api") {
+              has_any_sbx_flag = true;
+            }
+          }
+        }
+        if (BaseName(path) == "sandbox.json") {
+          const bool sbx_ok =
+              has_sbx_fuzz && dump_json.GetBool("randomize_d8_flags", false) &&
+              dump_json.GetString("d8_flag_profile", "") == "fuzzilli" &&
+              gen_w > 0.0 && mut_w > 0.0 && wasm_w == 0.0;
+          checker->Check(
+              "presets: sandbox.json enables sandbox flag and weights", sbx_ok,
+              StringPrintf("flag=%d rand=%d profile=%s gen=%.6g mut=%.6g "
+                           "wasm=%.6g",
+                           has_sbx_fuzz,
+                           dump_json.GetBool("randomize_d8_flags", false),
+                           dump_json.GetString("d8_flag_profile", "").c_str(),
+                           gen_w, mut_w, wasm_w));
+        } else {
+          checker->Check(("presets: " + BaseName(path) +
+                          " keeps sandbox flags and "
+                          "weights off")
+                             .c_str(),
+                         !has_any_sbx_flag && gen_w == 0.0 && mut_w == 0.0,
+                         StringPrintf("flag=%d gen=%.6g mut=%.6g",
+                                      has_any_sbx_flag, gen_w, mut_w));
+        }
+      }
     }
     // The flag --d8-args keeps the d8_extra_args of the preset. A d8_args
     // key in --config removes them.

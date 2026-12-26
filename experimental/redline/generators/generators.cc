@@ -17,6 +17,7 @@
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/members.h"
 #include "experimental/redline/generators/module_generators.h"
+#include "experimental/redline/generators/sandbox_generators.h"
 #include "experimental/redline/generators/shapes_generators.h"
 #include "experimental/redline/generators/typing_generators.h"
 #include "experimental/redline/generators/v8_wasm_generator.h"
@@ -7592,6 +7593,9 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
   add("DynamicImport",
       "dynamic import() / import.defer() with inline data URL or bundle target",
       0.0, kNoRequirement, GenDynamicImport);
+  add("SandboxCorrupt",
+      "try-guarded Sandbox memory traversal and mutation calls", 0.0,
+      kNoRequirement, GenSandboxCorrupt);
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Generator>>(

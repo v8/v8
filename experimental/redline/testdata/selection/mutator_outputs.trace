@@ -133,3 +133,8 @@ SyntaxInvalid	1	e9f72a08c36d17ab	lifted statement into guarded Function (3 edit(
 SyntaxInvalid	2	fe085e3f8e46f3d3	lifted statement into guarded import (3 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SyntaxInvalid	3	a7f38c425d0fb60d	lifted statement into guarded GeneratorFunction (2 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SyntaxInvalid	4	2d9b31b3e6edb974	lifted statement into guarded GeneratorFunction (2 edit(s))	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxMutate	0	1dcfcc782dc49fa3	inserted Sandbox memory mutation	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxMutate	1	05d57b1a930ae873	inserted Sandbox memory mutation	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxMutate	2	58114eddef04fa12	inserted Sandbox memory mutation	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxMutate	3	6065e2cced4b2057	inserted Sandbox memory mutation	try {   if (typeof Sandbox === "object" && Sandbox.isWritable(f)) {
+SandboxMutate	4	9fb27ead6f3e967f	inserted Sandbox memory mutation	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

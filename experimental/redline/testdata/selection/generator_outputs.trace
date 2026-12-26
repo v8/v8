@@ -713,3 +713,8 @@ DynamicImport	1	0c313b9ef42917b9	let n = 42; let s = "text"; let a = [1, 2, 3]; 
 DynamicImport	2	8c3d21a61806243c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DynamicImport	3	47e562e90e3be133	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DynamicImport	4	8c934d68ad3cd870	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxCorrupt	0	01d5bfd2dd073ba4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxCorrupt	1	1f0706609eac9201	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxCorrupt	2	00943d03423c5b77	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxCorrupt	3	75dbdba5a4a7af25	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SandboxCorrupt	4	e7a8fe03554bc205	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
