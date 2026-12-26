@@ -105,9 +105,13 @@ Rules for the checks:
 
 - A new generator starts at weight 1, as in CONTRIBUTE.md section 3.3. Its
   effect needs an A/B result.
-- A new mutator starts at weight 0. An A/B result decides its weight.
+- Do not upload a new generator or mutator that has weight 0 in every preset.
+  No session uses it, so the CL has no effect. If its default weight is 0, give
+  it a weight above 0 in the presets of its area, in the same CL.
+- Run the A/B test with these weights before the upload. Put the result in the
+  CL description. If the result shows a loss, do not upload the change.
 - A new path in an existing generator or mutator changes the default behavior.
-  Give it the probability 0 until an A/B result decides.
+  Give it a probability above 0, and run the A/B test before the upload.
 - A change of an existing default, weight or probability needs an A/B result
   against the old default. Put it in the CL description.
 - Do not change a default because of a difference below 0.5 points.

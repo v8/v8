@@ -416,7 +416,7 @@ Expression* call = cg.CallMethod(view, m.name, cg.Arguments(m));  // m: the Buil
 
 1. Write the family entry points in `wasm/synth_<family>.cc` and declare them in `wasm/synth_internal.h`. Add the `.cc` file to `experimental/redline/BUILD.gn`.
 2. Wrap speculative bytes with `wasm::detail::RollbackGuard` so failed emissions leave `*out` and `ctx.emitted_opcodes` unchanged.
-3. Declare weights, chances and bounds with `REDLINE_TUNABLE` under `wasm.synth.*`. Follow the naming rule (`*_chance`, `*_weight`, `max_*`). Set the default weight of new optional families to `0`.
+3. Declare weights, chances and bounds with `REDLINE_TUNABLE` under `wasm.synth.*`. Follow the naming rule (`*_chance`, `*_weight`, `max_*`). Set the default weight of new optional families to `0`. In the same CL, give each new family a value above `0` in `presets/wasm.json`.
 4. Dispatch from `EmitValue`, `EmitVoidSequence` or `EmitTopTransform` in `wasm/synth.cc`. Guard traps with address masks, non-zero divisors and `ctx.site_loop_depth` bounds.
 5. Add unit checks in `commands/selftest_wasm_*.cc`, and run `redline selftest --offline`.
 
@@ -507,7 +507,9 @@ add(std::make_unique<NegateConditionMutator>());
 ```
 
 The default weight is 0. A session does not use the mutator until you enable it.
-A new mutator starts at weight 0. An A/B experiment decides its weight.
+Thus also give a new mutator a weight above 0 in the presets of its area, in the same CL (section 8.1).
+Measure these weights with an A/B experiment before the upload, and put the result in the CL description.
+A mutator that has weight 0 in every preset has no effect. Do not upload it.
 
 ### 4.4 Test the mutator
 
@@ -563,7 +565,7 @@ A possible change: remove the loop cases from `TestOf`. Measure the change with 
 
 1. Declare the `Emit*Mode` function in `mutators/wasm_js_drive_internal.h`.
 2. Add the mode implementation and its mode-private tunables (`mutators.WasmJsDrive.*`) to the matching `mutators/wasm_js_drive_*.cc` file, or create a new file in `BUILD.gn`.
-3. Add the enumerator to `DriveMode` and its weight tunable (`mutators.WasmJsDrive.*_weight`) in `mutators/wasm_js_drive.cc`. Keep weights at `0` for non-deterministic or heavy modes.
+3. Add the enumerator to `DriveMode` and its weight tunable (`mutators.WasmJsDrive.*_weight`) in `mutators/wasm_js_drive.cc`. Keep the default weight at `0` for non-deterministic or heavy modes. In the same CL, give each new mode a weight above `0` in `presets/wasm.json`.
 4. Dispatch the new `DriveMode` in `WasmJsDriveMutator::Mutate`, and add deterministic AST and target tests in `commands/selftest_wasm_js_drive.cc`.
 
 ---
@@ -1038,6 +1040,7 @@ checklist into commands and a report.
 - [ ] Validity: at least 99.8% of the programs of a new generator or mutator are accepted.
 - [ ] `--run`: the share of failures and timeouts is known and explained in the CL description.
 - [ ] Audit: no crash signature above 0.5% for a new or changed generator.
-- [ ] A/B: a change of a weight, a strategy or a default has a measured result in the CL description.
+- [ ] A new generator or mutator has a weight above 0 in at least one preset. `--dump-config` shows the weights.
+- [ ] A/B: a new generator or mutator, or a change of a weight, a strategy or a default, has a measured result in the CL description.
 - [ ] If you change the default prelude (`engine/prelude.cc`), run the whole-against-on-demand comparison on a corpus again. `prelude.on_demand` works only with the default prelude. Another prelude stays whole with a warning.
 - [ ] [TUTORIAL.md](TUTORIAL.md), [DESIGN.md](DESIGN.md) and this guide are still correct.
