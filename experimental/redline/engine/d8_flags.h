@@ -59,11 +59,27 @@ std::vector<std::string> RandomD8Flags(
     const std::vector<std::string>& fixed_args = {});
 
 // Removes duplicate, orphan and clashing flags from `flags`. Two flags with
-// the same name, or a flag and its `--no-` form, are duplicates: the first one
-// stays. For the contradictory pairs of the js_fuzzer of V8, the flag of
-// `fixed_args` or the first flag stays.
+// the same name, or a flag and its `--no-` form, are duplicates. The first one
+// stays. For the contradictory pairs of `js_fuzzer`, the flag of `fixed_args`
+// or the first flag stays. Drops compiler trace flags that clash with
+// `fixed_args` or concurrency flags, and guards the remaining ones with
+// `--no-concurrent-recompilation` and `/dev/null` trace outputs.
 void SanitizeD8Flags(std::vector<std::string>* flags,
                      const std::vector<std::string>& fixed_args = {});
+
+// Appends `--trace-turbo-path=/dev/null` and `--trace-turbo-cfg-file=/dev/null`
+// when `flags` enables `--trace-turbo` or `--trace-maglev` and neither `flags`
+// nor `fixed_args` already sets those output paths.
+void AppendCompilerTraceRedirects(
+    std::vector<std::string>* flags,
+    const std::vector<std::string>& fixed_args = {});
+
+// Enforces the last matching `name=value` compiler trace output redirect from
+// `source` in `flags` when an active trace flag needs it, replacing any missing
+// or shadowed redirect. Then appends `/dev/null` defaults with
+// `AppendCompilerTraceRedirects`.
+void RestoreCompilerTraceRedirects(const std::vector<std::string>& source,
+                                   std::vector<std::string>* flags);
 
 // Combines a target-hitting flag set `base` with a fresh random flag draw
 // `extra`. Keeps each flag of `base` with probability flags.target_keep_chance,
@@ -76,14 +92,17 @@ std::vector<std::string> CombineD8Flags(
 std::string_view D8FlagName(std::string_view flag);
 
 // True if a test can give `flag` to the fuzzer, for example in a `// Flags:`
-// line. The denylist comes from tools/clusterfuzz/js_fuzzer/exceptions.js of
-// V8. It also rejects the flags that write logs or traces, change the d8 shell
-// or suppress failed checks.
+// line. The denylist comes from `tools/clusterfuzz/js_fuzzer/exceptions.js`.
+// It rejects flags that write logs, select trace paths, change the `d8` shell,
+// or suppress failed checks. It allows an explicit list of unconditional,
+// portable boolean compiler trace flags without values. `SanitizeD8Flags`
+// attaches their runtime guards before execution.
 bool IsAllowedTestFlag(std::string_view flag);
 
-// Filters `raw` with IsAllowedTestFlag, writes `-` for `_` in the flag
-// names, and removes clashing flags with SanitizeD8Flags. Adds the rejected
-// flags to `rejected` if it is not nullptr.
+// Filters `raw` with `IsAllowedTestFlag`, writes `-` for `_` in flag names,
+// and removes duplicate and clashing flags. Adds rejected flags to `rejected`
+// if it is not nullptr. Keeps stored flags compact without compiler trace
+// runtime guards. Call `SanitizeD8Flags` before passing them to `d8`.
 std::vector<std::string> SanitizeTestFlags(
     const std::vector<std::string>& raw,
     std::vector<std::string>* rejected = nullptr);
@@ -182,7 +201,8 @@ class D8FlagBlacklist {
   // Records a start of a target process with the random flags `flags`.
   // Returns true if the start blocked a new flag.
   bool RecordSpawn(const std::vector<std::string>& flags, bool started);
-  // Removes the blocked flags from `flags`.
+  // Removes blocked flags from `flags`, any compiler trace flag with a blocked
+  // guard flag, and any orphan trace output redirect.
   void Filter(std::vector<std::string>* flags) const;
   bool IsBlocked(std::string_view flag) const;
   // The blocked flag names, sorted.

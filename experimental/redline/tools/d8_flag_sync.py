@@ -30,7 +30,8 @@ Known limits of static `flag-definitions.h` parsing:
     in `DEFINE_GENERIC_IMPLICATION` are not parsed.
 
 With `--check-d8=D8`, runs `D8 --help` once and reports each flag name of
-`kFuzzilliFlagTable` and of `RandomD8Flags` that the `d8` binary does not have.
+`kFuzzilliFlagTable`, `RandomD8Flags`, and `kAllowedCompilerTraceFlags` that
+the `d8` binary does not have.
 
 Exits with status 0 by default, or 1 when `--strict` is set and a difference
 exists (or when `--check-draws` finds a frequency difference above tolerance,
@@ -453,7 +454,7 @@ def parse_fuzzilli_profile_table(text, include_wasm=False):
 
 
 def read_table_flag_names(text):
-  """Returns the flag names of `kFuzzilliFlagTable` and `RandomD8Flags`."""
+  """Returns flag names of `d8_flags.cc` flag tables and `RandomD8Flags`."""
   names = set()
   for match in TABLE_ENTRY.finditer(text):
     if match.group(4):
@@ -461,6 +462,12 @@ def read_table_flag_names(text):
   func = re.search(r'\nstd::vector<std::string> RandomD8Flags\(', text)
   if func:
     body_start = text.index('{', func.end())
+    body = text[body_start:_find_matching(text, body_start, '{', '}')]
+    for flag in re.findall(r'"(--[a-z0-9_-]+)', body):
+      names.add(normalize_flag(flag))
+  allow = re.search(r'kAllowedCompilerTraceFlags\[\]\s*=\s*\{', text)
+  if allow:
+    body_start = allow.end() - 1
     body = text[body_start:_find_matching(text, body_start, '{', '}')]
     for flag in re.findall(r'"(--[a-z0-9_-]+)', body):
       names.add(normalize_flag(flag))

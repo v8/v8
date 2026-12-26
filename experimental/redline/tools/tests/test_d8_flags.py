@@ -342,6 +342,11 @@ class D8FlagSyncTest(unittest.TestCase):
     self.assertEqual(
         d8_flag_sync.read_table_flag_names(cc_text),
         {'--future', '--no-liftoff', '--maglev-licm', '--stack-size'})
+    self.assertEqual(
+        d8_flag_sync.read_table_flag_names(
+            'constexpr std::string_view kAllowedCompilerTraceFlags[] = '
+            '{"--trace-turbo", "--trace-maglev"};\n'),
+        {'--trace-turbo', '--trace-maglev'})
     with tempfile.TemporaryDirectory() as tmp:
       engine = os.path.join(tmp, 'experimental', 'redline', 'engine')
       os.makedirs(engine)

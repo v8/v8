@@ -653,6 +653,51 @@ void RunD8FlagProfileChecks(Checker* checker) {
                    top_no_fixed, top_no_turbofan, top_turbolev, top_no_maglev,
                    top_disabled, drawn_removed ? 1 : 0));
 
+  const bool set_trace = registry.Set("flags.compiler_trace", 1, &error);
+  auto check_trace_profile = [](D8FlagProfile profile,
+                                const std::vector<std::string>& fixed,
+                                std::string_view expected_prefix,
+                                std::string_view forbidden_prefix) {
+    Random rng(31);
+    for (int i = 0; i < 40; i++) {
+      const std::vector<std::string> drawn = RandomD8Flags(rng, profile, fixed);
+      bool saw_trace = false;
+      bool saw_forbidden = false;
+      bool saw_noconc = false;
+      bool saw_path = false;
+      bool saw_cfg = false;
+      bool saw_turbo = false;
+      bool saw_maglev = false;
+      for (const std::string& f : drawn) {
+        if (f == "--no-concurrent-recompilation") saw_noconc = true;
+        if (f == "--trace-turbo-path=/dev/null") saw_path = true;
+        if (f == "--trace-turbo-cfg-file=/dev/null") saw_cfg = true;
+        if (f == "--trace-turbo") saw_turbo = true;
+        if (f == "--trace-maglev") saw_maglev = true;
+        if (f.find('=') == std::string::npos) {
+          if (f.starts_with(expected_prefix)) saw_trace = true;
+          if (f.starts_with(forbidden_prefix)) saw_forbidden = true;
+        }
+      }
+      if (!saw_trace || saw_forbidden || !saw_noconc) return false;
+      if (saw_path != (saw_turbo || saw_maglev)) return false;
+      if (saw_cfg != saw_turbo) return false;
+    }
+    return true;
+  };
+  const bool trace_profiles_ok =
+      set_trace &&
+      check_trace_profile(D8FlagProfile::kTurbolev, {"--turbolev"},
+                          "--trace-turbo", "--trace-maglev") &&
+      check_trace_profile(D8FlagProfile::kMaglev, {"--no-turbofan"},
+                          "--trace-maglev", "--trace-turbo") &&
+      draws_any(D8FlagProfile::kRuntime, {"--trace-"}).empty() &&
+      draws_any(D8FlagProfile::kFuzzilli, {"--trace-"}).empty();
+  registry.Reset();
+  checker->Check(
+      "random flags: flags.compiler_trace draws guarded profile trace flags",
+      trace_profiles_ok, "");
+
   // `redline flags` draws reproducible flag sets and stops when random `d8`
   // flags are off.
   auto run_flags = [](std::initializer_list<const char*> args,
@@ -6842,6 +6887,272 @@ void RunReplayPreludeTargetCheck(Checker* checker,
 // Offline: the `// Flags:` lines of imported tests and the denylist of the
 // js_fuzzer of V8. Also the d8 trials, the flag pools and the flag blacklist.
 // Also the second start of a target process without its random flags.
+// Offline: allowlist, guards, blacklist handling, and repro-flag redirect
+// preservation for compiler trace `d8` flags.
+void RunCompilerTraceFlagChecks(Checker* checker) {
+  const bool compiler_trace_allow_ok =
+      IsAllowedTestFlag("--trace-turbo") &&
+      IsAllowedTestFlag("--trace_turbo") &&
+      IsAllowedTestFlag("--trace-turbo-graph") &&
+      IsAllowedTestFlag("--trace-maglev") &&
+      IsAllowedTestFlag("--trace-turbolev-escape-analysis") &&
+      IsAllowedTestFlag("--no-trace-turbo") &&
+      !IsAllowedTestFlag("--trace-turbolev-graph-building") &&
+      !IsAllowedTestFlag("--trace-turbo-stack-accesses") &&
+      !IsAllowedTestFlag("--trace-turbo-trimming") &&
+      !IsAllowedTestFlag("--trace-turbo-unknown") &&
+      !IsAllowedTestFlag("--trace-turbo=1") &&
+      !IsAllowedTestFlag("--trace-turbo-path") &&
+      !IsAllowedTestFlag("--trace-turbo-path=/tmp/out") &&
+      !IsAllowedTestFlag("--trace-turbo-path=/dev/null") &&
+      !IsAllowedTestFlag("--trace-turbo-cfg-file=/tmp/t.cfg") &&
+      !IsAllowedTestFlag("--trace-turbo-file-prefix=x") &&
+      !IsAllowedTestFlag("--trace-turbo-filter=foo") &&
+      !IsAllowedTestFlag("--trace-maglev-file-prefix=x") &&
+      !IsAllowedTestFlag("--trace-turbo-types") &&
+      !IsAllowedTestFlag("--trace-path=/tmp/v8.json") &&
+      !IsAllowedTestFlag("--trace-config=/tmp/c.json") &&
+      !IsAllowedTestFlag("--trace-gc") && !IsAllowedTestFlag("--trace-opt");
+  std::vector<std::string> trace_rejected;
+  const std::vector<std::string> trace_stored = SanitizeTestFlags(
+      {"--turbolev", "--trace_turbo", "--trace-turbo-path=/tmp/x"},
+      &trace_rejected);
+  const bool trace_stored_ok =
+      trace_stored == std::vector<std::string>{"--turbolev", "--trace-turbo"} &&
+      trace_rejected == std::vector<std::string>{"--trace-turbo-path=/tmp/x"};
+  checker->Check(
+      "test flags: boolean compiler trace flags are allowed and stored "
+      "without path values",
+      compiler_trace_allow_ok && trace_stored_ok, "");
+
+  auto has_flag = [](const std::vector<std::string>& list,
+                     std::string_view value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+  };
+  std::vector<std::string> turbo_guarded = {"--trace-turbo",
+                                            "--stress-concurrent-inlining",
+                                            "--trace-turbo-path=/tmp/evil"};
+  SanitizeD8Flags(&turbo_guarded);
+  std::vector<std::string> maglev_guarded = {"--trace-maglev"};
+  SanitizeD8Flags(&maglev_guarded);
+  std::vector<std::string> graph_guarded = {"--trace-turbo-graph"};
+  SanitizeD8Flags(&graph_guarded);
+  auto sanitize_copy = [](std::vector<std::string> flags,
+                          const std::vector<std::string>& fixed = {}) {
+    SanitizeD8Flags(&flags, fixed);
+    return flags;
+  };
+  const auto assert_in_flags =
+      sanitize_copy({"--assert-types", "--trace-turbo"});
+  const auto assert_fixed =
+      sanitize_copy({"--trace-turbo"}, {"--assert-types"});
+  const auto assert_fixed_neg =
+      sanitize_copy({"--trace-turbo"}, {"--assert-types", "--no-assert-types"});
+  const auto assert_fixed_hole =
+      sanitize_copy({"--trace-turbo", "--hole-fuzzing"}, {"--assert-types"});
+  const auto assert_fixed_corr =
+      sanitize_copy({"--trace-turbo"},
+                    {"--assert-types", "--correctness-fuzzer-suppressions"});
+  const auto ts_assert_fixed =
+      sanitize_copy({"--trace-turbo"}, {"--turboshaft-assert-types"});
+  const auto ts_assert_fixed_corr =
+      sanitize_copy({"--trace-turbo", "--correctness-fuzzer-suppressions"},
+                    {"--turboshaft-assert-types"});
+  const auto ts_assert_fixed_hole = sanitize_copy(
+      {"--trace-turbo", "--hole-fuzzing"}, {"--turboshaft-assert-types"});
+  const auto st_guarded = sanitize_copy({"--single-threaded", "--trace-turbo"});
+  const auto orphan_paths = sanitize_copy(
+      {"--trace-turbo-path=/dev/null", "--trace-turbo-cfg-file=/dev/null"});
+  const auto sandbox_dropped = sanitize_copy(
+      {"--trace-turbo", "--trace-maglev", "--turbolev"}, {"--sandbox-fuzzing"});
+  const auto dev_in_flags =
+      sanitize_copy({"--disallow-developer-only-features", "--trace-turbo"});
+  const auto no_dev_in_flags =
+      sanitize_copy({"--no-developer-only-features", "--trace-turbo"});
+  const auto poc_in_flags =
+      sanitize_copy({"--run-as-security-poc", "--trace-maglev"});
+  const auto sbx_in_flags =
+      sanitize_copy({"--sandbox-fuzzing", "--trace-turbo"});
+  const auto fixed_off = sanitize_copy({"--trace-turbo"}, {"--no-trace-turbo"});
+  const auto no_tf_dropped =
+      sanitize_copy({"--trace-turbo", "--trace-maglev"}, {"--no-turbofan"});
+  const auto no_maglev_tl =
+      sanitize_copy({"--trace-maglev", "--trace-maglev-graph-building",
+                     "--trace-turbolev-escape-analysis"},
+                    {"--no-maglev", "--turbolev"});
+  const auto no_maglev_no_tl =
+      sanitize_copy({"--trace-maglev-graph-building",
+                     "--trace-turbolev-escape-analysis", "--trace-turbo"},
+                    {"--no-maglev", "--no-turbolev"});
+  const auto no_tl_fixed = sanitize_copy(
+      {"--turbolev", "--no-maglev", "--trace-maglev-graph-building"},
+      {"--no-turbolev"});
+  const auto no_tf_with_tl = sanitize_copy(
+      {"--turbolev", "--no-maglev", "--trace-maglev-graph-building"},
+      {"--no-turbofan"});
+  const auto conc_dropped =
+      sanitize_copy({"--concurrent-recompilation", "--trace-turbo"});
+  std::vector<std::string> redirect_args = {"--trace-turbo"};
+  AppendCompilerTraceRedirects(&redirect_args);
+  auto filter_blocked = [](const std::string& blocked,
+                           std::vector<std::string> flags) {
+    D8FlagBlacklist bl;
+    bl.RecordSpawn({blocked}, false);
+    bl.Filter(&flags);
+    return flags;
+  };
+  const std::vector<std::string> bl_input = {
+      "--turbolev",
+      "--trace-turbo",
+      "--trace-maglev",
+      "--trace-turbo-graph",
+      "--no-concurrent-recompilation",
+      "--trace-turbo-path=/dev/null",
+      "--trace-turbo-cfg-file=/dev/null"};
+  const auto bl_path = filter_blocked("--trace-turbo-path=/dev/null", bl_input);
+  const auto bl_noconc =
+      filter_blocked("--no-concurrent-recompilation", bl_input);
+  const auto bl_cfg =
+      filter_blocked("--trace-turbo-cfg-file=/dev/null", bl_input);
+  const std::vector<std::string> min_src = {
+      "--fuzzing", "--trace-turbo", "--trace-turbo-path=/tmp/first",
+      "--trace-turbo-path=/tmp/last", "--turbolev"};
+  auto keep_repro = [](const std::string& flag) {
+    return KeepReproFlag(flag, false, false);
+  };
+  auto never_stop = [] { return false; };
+  bool saw_shadowed_probe = false;
+  bool all_traced_probes_ok = true;
+  auto last_flag_value = [](const std::vector<std::string>& list,
+                            std::string_view prefix) -> std::string_view {
+    for (auto it = list.rbegin(); it != list.rend(); ++it) {
+      if (it->starts_with(prefix)) {
+        return *it;
+      }
+    }
+    return "";
+  };
+  auto check_traced_probe = [&](const std::vector<std::string>& args) {
+    if (!has_flag(args, "--trace-turbo")) {
+      return;
+    }
+    if (last_flag_value(args, "--trace-turbo-path=") ==
+        "--trace-turbo-path=/tmp/first") {
+      saw_shadowed_probe = true;
+    }
+    if (last_flag_value(args, "--trace-turbo-path=") !=
+            "--trace-turbo-path=/tmp/last" ||
+        last_flag_value(args, "--trace-turbo-cfg-file=") !=
+            "--trace-turbo-cfg-file=/dev/null") {
+      all_traced_probes_ok = false;
+    }
+  };
+  auto min_keep_oracle = [&](const std::vector<std::string>& candidate) {
+    std::vector<std::string> args = candidate;
+    RestoreCompilerTraceRedirects(min_src, &args);
+    check_traced_probe(args);
+    return has_flag(args, "--trace-turbo");
+  };
+  std::vector<std::string> min_kept =
+      MinimizeFlags(min_src, keep_repro, min_keep_oracle, never_stop).flags;
+  RestoreCompilerTraceRedirects(min_src, &min_kept);
+  int early_calls = 0;
+  auto min_early_oracle = [&](const std::vector<std::string>& candidate) {
+    early_calls++;
+    std::vector<std::string> args = candidate;
+    RestoreCompilerTraceRedirects(min_src, &args);
+    check_traced_probe(args);
+    return has_flag(args, "--trace-turbo");
+  };
+  const std::vector<std::string> min_early_raw =
+      MinimizeFlags(min_src, keep_repro, min_early_oracle, [&early_calls] {
+        return early_calls >= 1;
+      }).flags;
+  std::vector<std::string> min_early = min_early_raw;
+  RestoreCompilerTraceRedirects(min_src, &min_early);
+  std::vector<std::string> min_alias = min_src;
+  RestoreCompilerTraceRedirects(min_alias, &min_alias);
+  std::vector<std::string> min_dropped =
+      MinimizeFlags(
+          min_src, keep_repro,
+          [](const std::vector<std::string>&) { return true; }, never_stop)
+          .flags;
+  RestoreCompilerTraceRedirects(min_src, &min_dropped);
+  std::vector<std::string> min_maglev = {"--trace-maglev"};
+  RestoreCompilerTraceRedirects({}, &min_maglev);
+  const bool trace_guard_ok =
+      has_flag(turbo_guarded, "--trace-turbo") &&
+      has_flag(turbo_guarded, "--no-concurrent-recompilation") &&
+      has_flag(turbo_guarded, "--trace-turbo-path=/dev/null") &&
+      has_flag(turbo_guarded, "--trace-turbo-cfg-file=/dev/null") &&
+      !has_flag(turbo_guarded, "--trace-turbo-path=/tmp/evil") &&
+      !has_flag(turbo_guarded, "--stress-concurrent-inlining") &&
+      has_flag(maglev_guarded, "--trace-maglev") &&
+      has_flag(maglev_guarded, "--no-concurrent-recompilation") &&
+      has_flag(maglev_guarded, "--trace-turbo-path=/dev/null") &&
+      !has_flag(maglev_guarded, "--trace-turbo-cfg-file=/dev/null") &&
+      has_flag(graph_guarded, "--trace-turbo-graph") &&
+      has_flag(graph_guarded, "--no-concurrent-recompilation") &&
+      !has_flag(graph_guarded, "--trace-turbo-path=/dev/null") &&
+      has_flag(assert_in_flags, "--no-concurrent-recompilation") &&
+      !has_flag(assert_fixed, "--no-concurrent-recompilation") &&
+      has_flag(assert_fixed_neg, "--no-concurrent-recompilation") &&
+      has_flag(assert_fixed_hole, "--no-concurrent-recompilation") &&
+      has_flag(assert_fixed_corr, "--no-concurrent-recompilation") &&
+      !has_flag(ts_assert_fixed, "--no-concurrent-recompilation") &&
+      has_flag(ts_assert_fixed_corr, "--no-concurrent-recompilation") &&
+      !has_flag(ts_assert_fixed_hole, "--no-concurrent-recompilation") &&
+      has_flag(st_guarded, "--no-concurrent-recompilation") &&
+      orphan_paths.empty() &&
+      sandbox_dropped == std::vector<std::string>{"--turbolev"} &&
+      dev_in_flags ==
+          std::vector<std::string>{"--disallow-developer-only-features"} &&
+      no_dev_in_flags ==
+          std::vector<std::string>{"--no-developer-only-features"} &&
+      poc_in_flags == std::vector<std::string>{"--run-as-security-poc"} &&
+      sbx_in_flags == std::vector<std::string>{"--sandbox-fuzzing"} &&
+      fixed_off.empty() && !has_flag(no_tf_dropped, "--trace-turbo") &&
+      has_flag(no_tf_dropped, "--trace-maglev") &&
+      !has_flag(no_maglev_tl, "--trace-maglev") &&
+      has_flag(no_maglev_tl, "--trace-maglev-graph-building") &&
+      has_flag(no_maglev_tl, "--trace-turbolev-escape-analysis") &&
+      !has_flag(no_maglev_tl, "--trace-turbo-path=/dev/null") &&
+      !has_flag(no_maglev_no_tl, "--trace-maglev-graph-building") &&
+      !has_flag(no_maglev_no_tl, "--trace-turbolev-escape-analysis") &&
+      has_flag(no_maglev_no_tl, "--trace-turbo") &&
+      !has_flag(no_tl_fixed, "--trace-maglev-graph-building") &&
+      !has_flag(no_tf_with_tl, "--trace-maglev-graph-building") &&
+      !has_flag(conc_dropped, "--trace-turbo") &&
+      has_flag(redirect_args, "--trace-turbo-path=/dev/null") &&
+      has_flag(redirect_args, "--trace-turbo-cfg-file=/dev/null") &&
+      bl_path == std::vector<std::string>{"--turbolev", "--trace-turbo-graph",
+                                          "--no-concurrent-recompilation"} &&
+      bl_noconc == std::vector<std::string>{"--turbolev"} &&
+      bl_cfg == std::vector<std::string>{"--turbolev", "--trace-maglev",
+                                         "--trace-turbo-graph",
+                                         "--no-concurrent-recompilation",
+                                         "--trace-turbo-path=/dev/null"} &&
+      !saw_shadowed_probe && all_traced_probes_ok &&
+      has_flag(min_early_raw, "--trace-turbo-path=/tmp/first") &&
+      !has_flag(min_early_raw, "--trace-turbo-path=/tmp/last") &&
+      !has_flag(min_early, "--trace-turbo-path=/tmp/first") &&
+      has_flag(min_early, "--trace-turbo-path=/tmp/last") &&
+      has_flag(min_early, "--trace-turbo-cfg-file=/dev/null") &&
+      last_flag_value(min_alias, "--trace-turbo-path=") ==
+          "--trace-turbo-path=/tmp/last" &&
+      has_flag(min_alias, "--trace-turbo-cfg-file=/dev/null") &&
+      min_kept ==
+          std::vector<std::string>{"--fuzzing", "--trace-turbo",
+                                   "--trace-turbo-path=/tmp/last",
+                                   "--trace-turbo-cfg-file=/dev/null"} &&
+      min_dropped == std::vector<std::string>{"--fuzzing"} &&
+      min_maglev == std::vector<std::string>{"--trace-maglev",
+                                             "--trace-turbo-path=/dev/null"};
+  checker->Check(
+      "test flags: compiler trace guards enforce concurrency and /dev/null",
+      trace_guard_ok, "");
+}
+
 void RunTestFlagChecks(Checker* checker) {
   auto contains = [](const std::vector<std::string>& list, const char* flag) {
     return std::find(list.begin(), list.end(), flag) != list.end();
@@ -6862,7 +7173,7 @@ void RunTestFlagChecks(Checker* checker) {
   std::string error;
   std::unique_ptr<fast::Tree> tree = ImportSource(
       "// Flags: --allow-natives-syntax --expose_gc --turbofan --harmony-foo\n"
-      "// Flags: --js-staging --stack-size=100 --trace-turbo foo.mjs\n"
+      "// Flags: --js-staging --stack-size=100 --trace-gc foo.mjs\n"
       "// Flags: --no-lazy_feedback_allocation --random-seed=4 --verify-heap\n"
       "// Flags: --experimental-wasm-foo --no-turbofan --print-bytecode\n"
       "var a = 1;\n",
@@ -6896,6 +7207,8 @@ void RunTestFlagChecks(Checker* checker) {
       IsAllowedTestFlag("--harmony");
   checker->Check("test flags: the denylist of exceptions.js and Redline",
                  denylist_ok, "");
+
+  RunCompilerTraceFlagChecks(checker);
 
   std::vector<std::string> contradictory = {"--jitless", "--maglev",
                                             "--no-jitless", "--stress-maglev"};

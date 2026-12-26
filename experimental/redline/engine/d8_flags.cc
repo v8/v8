@@ -153,6 +153,13 @@ REDLINE_TUNABLE(kFlagsVerifyBytecodeLight, "flags.verify_bytecode_light", 0.335,
 // Thus the default probability is 0.
 REDLINE_TUNABLE(kFlagsAssertTypes, "flags.assert_types", 0, 0, 1,
                 "probability of --assert-types");
+// Compiler trace flags exercise IR and serializer paths during optimization.
+// They are developer-only flags and require `--no-concurrent-recompilation` so
+// V8 keeps them enabled under `--fuzzing` without printing heap state across
+// threads. The default probability is 0 because disabling concurrent
+// recompilation can hide races.
+REDLINE_TUNABLE(kFlagsCompilerTrace, "flags.compiler_trace", 0, 0, 1,
+                "probability of drawing a guarded compiler trace flag");
 REDLINE_TUNABLE(kFlagsStressLazySourcePositions,
                 "flags.stress_lazy_source_positions", 0.5, 0, 1,
                 "probability of --stress-lazy-source-positions");
@@ -991,6 +998,54 @@ constexpr std::string_view kDeniedTestFlagPrefixes[] = {
     "--wasm-pgo",
 };
 
+// Unconditional, portable `DEFINE_DEVELOPER_FLAG` compiler trace flags from
+// `src/flags/flag-definitions.h`. This list excludes string flags, default-true
+// `--trace-turbo-types`, `DEBUG`-only flags, graph-printer-guarded flags,
+// slow-tracing flags, and x64-only `--trace-turbo-stack-accesses`.
+constexpr std::string_view kAllowedCompilerTraceFlags[] = {
+    "--trace-maglev",
+    "--trace-maglev-escape-analysis",
+    "--trace-maglev-graph-building",
+    "--trace-maglev-graph-optimizer",
+    "--trace-maglev-inlining",
+    "--trace-maglev-kna",
+    "--trace-maglev-kna-processor",
+    "--trace-maglev-loop-speeling",
+    "--trace-maglev-range-analysis",
+    "--trace-maglev-scope-info",
+    "--trace-maglev-truncation",
+    "--trace-turbo",
+    "--trace-turbo-bailouts",
+    "--trace-turbo-escape",
+    "--trace-turbo-graph",
+    "--trace-turbo-inlining",
+    "--trace-turbo-instruction-scheduling",
+    "--trace-turbo-load-elimination",
+    "--trace-turbo-reduction",
+    "--trace-turbo-scheduled",
+    "--trace-turbo-scheduler",
+    "--trace-turbolev-escape-analysis",
+};
+
+constexpr bool IsCompilerTraceFlag(std::string_view name) {
+  for (std::string_view allowed : kAllowedCompilerTraceFlags) {
+    if (name == allowed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+template <size_t N>
+constexpr bool AllCompilerTraceFlagsAllowed(const std::string_view (&list)[N]) {
+  for (std::string_view flag : list) {
+    if (!IsCompilerTraceFlag(flag)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Resource-limit flags from `src/flags/flag-definitions.h` and `src/d8/d8.h`.
 // These caps starve unrelated targets in the process-wide flag pool.
 constexpr std::string_view kResourceLimitFlags[] = {
@@ -1064,7 +1119,7 @@ std::string FlagKey(std::string_view flag) {
   return key;
 }
 
-bool IsDeniedTestFlagName(std::string_view name) {
+bool IsDeniedTestFlagName(std::string_view name, bool has_value) {
   if (name.starts_with("--harmony-") && name != "--harmony-shipping") {
     return true;
   }
@@ -1076,6 +1131,9 @@ bool IsDeniedTestFlagName(std::string_view name) {
     if (name == denied) {
       return true;
     }
+  }
+  if (!has_value && IsCompilerTraceFlag(name)) {
+    return false;
   }
   for (std::string_view prefix : kDeniedTestFlagPrefixes) {
     if (name.starts_with(prefix)) {
@@ -1113,6 +1171,47 @@ bool HasFlagKey(const std::vector<std::string>& flags, std::string_view key) {
   return std::any_of(flags.begin(), flags.end(),
                      [key](const std::string& f) { return FlagKey(f) == key; });
 }
+
+void RemoveFlagByName(std::vector<std::string>* flags, std::string_view name) {
+  flags->erase(std::remove_if(flags->begin(), flags->end(),
+                              [name](const std::string& flag) {
+                                return NormalizedName(flag) == name;
+                              }),
+               flags->end());
+}
+
+struct CompilerTraceRedirectNeeds {
+  bool path = false;
+  bool cfg = false;
+};
+
+CompilerTraceRedirectNeeds GetCompilerTraceRedirectNeeds(
+    const std::vector<std::string>& flags) {
+  CompilerTraceRedirectNeeds needs;
+  for (const std::string& flag : flags) {
+    const std::string name = NormalizedName(flag);
+    if (name == "--trace-turbo") {
+      needs.path = true;
+      needs.cfg = true;
+    } else if (name == "--trace-maglev") {
+      needs.path = true;
+    }
+  }
+  return needs;
+}
+
+void StripOrphanCompilerTraceRedirects(std::vector<std::string>* flags) {
+  const CompilerTraceRedirectNeeds needs =
+      GetCompilerTraceRedirectNeeds(*flags);
+  if (!needs.path) {
+    RemoveFlagByName(flags, "--trace-turbo-path");
+  }
+  if (!needs.cfg) {
+    RemoveFlagByName(flags, "--trace-turbo-cfg-file");
+  }
+}
+
+enum class TraceGuardMode { kApply, kSkip };
 
 int64_t FlagIntValue(const std::string& flag) {
   const size_t eq = flag.find('=');
@@ -1418,10 +1517,96 @@ void SanitizeFuzzilliFixedClashes(std::vector<std::string>* flags,
   }
 }
 
-}  // namespace
+void GuardCompilerTraceFlags(std::vector<std::string>* flags,
+                             const std::vector<std::string>& fixed_args) {
+  // Always strip trace output paths from `flags` first so callers only emit
+  // `/dev/null` redirects when a file-writing trace flag remains.
+  RemoveFlagByName(flags, "--trace-turbo-path");
+  RemoveFlagByName(flags, "--trace-turbo-cfg-file");
 
-void SanitizeD8Flags(std::vector<std::string>* flags,
-                     const std::vector<std::string>& fixed_args) {
+  auto has_fixed = [&](std::string_view name) {
+    return HasFlagName(fixed_args, name);
+  };
+  auto has_any = [&](std::string_view name) {
+    return HasFlagName(*flags, name) || HasFlagName(fixed_args, name);
+  };
+  const bool disallow_all =
+      has_any("--concurrent-recompilation") ||
+      has_fixed("--stress-concurrent-inlining") ||
+      has_fixed("--stress-concurrent-inlining-attach-code") ||
+      has_any("--disallow-developer-only-features") ||
+      has_any("--no-developer-only-features") ||
+      has_any("--run-as-security-poc") ||
+      has_any("--run-as-sandbox-security-poc") ||
+      has_any("--sandbox-fuzzing") || has_any("--sandbox-testing") ||
+      has_any("--sandbox-trap-fuzzing") || has_any("--jitless") ||
+      has_any("--lite-mode") || has_any("--disable-optimizing-compilers");
+  const bool turbo_disabled =
+      has_any("--no-turbofan") || has_any("--maglev-as-top-tier");
+  const bool turbolev_disabled = turbo_disabled || has_any("--no-turbolev");
+  const bool maglev_disabled = has_any("--no-maglev");
+
+  bool has_compiler_trace = false;
+  flags->erase(
+      std::remove_if(flags->begin(), flags->end(),
+                     [&](const std::string& flag) {
+                       const std::string name = NormalizedName(flag);
+                       if (!IsCompilerTraceFlag(name)) {
+                         return false;
+                       }
+                       // Let an explicit fixed flag override without adding
+                       // guards for the shadowed entry in `flags`.
+                       if (disallow_all ||
+                           HasFlagKey(fixed_args, FlagKey(name))) {
+                         return true;
+                       }
+                       if (name.starts_with("--trace-turbolev-")) {
+                         if (turbolev_disabled) {
+                           return true;
+                         }
+                       } else if (name == "--trace-turbo" ||
+                                  name.starts_with("--trace-turbo-")) {
+                         if (turbo_disabled) {
+                           return true;
+                         }
+                       } else if (name == "--trace-maglev") {
+                         // `MaglevCompilationInfo` reads `--trace-maglev` only
+                         // for standalone Maglev, not Turbolev.
+                         if (maglev_disabled) {
+                           return true;
+                         }
+                       } else if (maglev_disabled && turbolev_disabled) {
+                         return true;
+                       }
+                       has_compiler_trace = true;
+                       return false;
+                     }),
+      flags->end());
+  if (!has_compiler_trace) {
+    return;
+  }
+  // Disable concurrent recompilation before V8 evaluates
+  // `fuzzing_and_concurrent_recompilation`. `--single-threaded` implies it too
+  // late in `flag-definitions.h`. Trust `--assert-types` or
+  // `--turboshaft-assert-types` only when `fixed_args` sets it without a
+  // negation or a reset flag.
+  const bool fixed_assert_disables_concurrent =
+      (has_fixed("--assert-types") && !has_fixed("--no-assert-types") &&
+       !has_any("--hole-fuzzing") &&
+       !has_any("--correctness-fuzzer-suppressions")) ||
+      (has_fixed("--turboshaft-assert-types") &&
+       !has_fixed("--no-turboshaft-assert-types") &&
+       !has_any("--correctness-fuzzer-suppressions"));
+  if (!has_any("--no-concurrent-recompilation") &&
+      !fixed_assert_disables_concurrent) {
+    flags->emplace_back("--no-concurrent-recompilation");
+  }
+  AppendCompilerTraceRedirects(flags, fixed_args);
+}
+
+void SanitizeD8FlagsImpl(std::vector<std::string>* flags,
+                         const std::vector<std::string>& fixed_args,
+                         TraceGuardMode trace_guard) {
   std::vector<std::string> deduped;
   std::vector<std::string> keys;
   deduped.reserve(flags->size());
@@ -1461,6 +1646,9 @@ void SanitizeD8Flags(std::vector<std::string>* flags,
       has_fixed("--jitless") || has_fixed("--lite-mode") ||
       has_fixed("--disable-optimizing-compilers")) {
     remove_exact("--maglev-as-top-tier");
+  }
+  if (trace_guard == TraceGuardMode::kApply) {
+    GuardCompilerTraceFlags(flags, fixed_args);
   }
   if (has_fixed("--stress-concurrent-inlining") ||
       has_fixed("--stress-concurrent-inlining-attach-code")) {
@@ -1563,6 +1751,64 @@ void SanitizeD8Flags(std::vector<std::string>* flags,
       flags->erase(it_a < it_b ? it_b : it_a);
     }
   }
+}
+
+}  // namespace
+
+void SanitizeD8Flags(std::vector<std::string>* flags,
+                     const std::vector<std::string>& fixed_args) {
+  SanitizeD8FlagsImpl(flags, fixed_args, TraceGuardMode::kApply);
+}
+
+void AppendCompilerTraceRedirects(std::vector<std::string>* flags,
+                                  const std::vector<std::string>& fixed_args) {
+  const CompilerTraceRedirectNeeds needs =
+      GetCompilerTraceRedirectNeeds(*flags);
+  auto has_name = [&](std::string_view name) {
+    return HasFlagName(*flags, name) || HasFlagName(fixed_args, name);
+  };
+  if (needs.path && !has_name("--trace-turbo-path")) {
+    flags->emplace_back("--trace-turbo-path=/dev/null");
+  }
+  if (needs.cfg && !has_name("--trace-turbo-cfg-file")) {
+    flags->emplace_back("--trace-turbo-cfg-file=/dev/null");
+  }
+}
+
+void RestoreCompilerTraceRedirects(const std::vector<std::string>& source,
+                                   std::vector<std::string>* flags) {
+  const CompilerTraceRedirectNeeds needs =
+      GetCompilerTraceRedirectNeeds(*flags);
+  auto restore = [&](std::string_view name) {
+    std::string wanted;
+    for (auto it = source.rbegin(); it != source.rend(); ++it) {
+      if (NormalizedName(*it) == name && it->find('=') != std::string::npos) {
+        wanted = *it;
+        break;
+      }
+    }
+    if (wanted.empty()) {
+      return;
+    }
+    std::string_view current;
+    for (auto it = flags->rbegin(); it != flags->rend(); ++it) {
+      if (NormalizedName(*it) == name) {
+        current = *it;
+        break;
+      }
+    }
+    if (current != wanted) {
+      RemoveFlagByName(flags, name);
+      flags->push_back(std::move(wanted));
+    }
+  };
+  if (needs.path) {
+    restore("--trace-turbo-path");
+  }
+  if (needs.cfg) {
+    restore("--trace-turbo-cfg-file");
+  }
+  AppendCompilerTraceRedirects(flags);
 }
 
 bool ParseD8FlagProfile(const std::string& name, D8FlagProfile* profile) {
@@ -1724,6 +1970,17 @@ std::vector<std::string> RandomD8Flags(
           "--turboshaft-verify-load-elimination");
     maybe(kFlagsTurboshaftVerifyTaggedness,
           "--turboshaft-verify-load-store-taggedness");
+    if (kFlagsCompilerTrace() > 0 && rng.Chance(kFlagsCompilerTrace())) {
+      // Keep the array inside `RandomD8Flags` so `d8_flag_sync.py` checks it.
+      static constexpr std::string_view kTurbolevCompilerTraceFlags[] = {
+          "--trace-turbo",           "--trace-turbo-graph",
+          "--trace-turbo-scheduled", "--trace-turbo-scheduler",
+          "--trace-turbo-reduction",
+      };
+      static_assert(AllCompilerTraceFlagsAllowed(kTurbolevCompilerTraceFlags));
+      flags.emplace_back(kTurbolevCompilerTraceFlags[rng.Index(
+          std::size(kTurbolevCompilerTraceFlags))]);
+    }
   } else if (profile == D8FlagProfile::kMaglev) {
     maybe(kFlagsMaglevFuture, "--maglev-future");
     if (maybe(kFlagsMaglevNonEagerInlining, "--maglev-non-eager-inlining")) {
@@ -1744,6 +2001,19 @@ std::vector<std::string> RandomD8Flags(
       maybe(kFlagsMaglevAsTopTier, "--maglev-as-top-tier");
     }
     maybe(kFlagsMaglevInlineApiCalls, "--maglev-inline-api-calls");
+    if (kFlagsCompilerTrace() > 0 && rng.Chance(kFlagsCompilerTrace())) {
+      // Keep the array inside `RandomD8Flags` so `d8_flag_sync.py` checks it.
+      static constexpr std::string_view kMaglevCompilerTraceFlags[] = {
+          "--trace-maglev",
+          "--trace-maglev-graph-building",
+          "--trace-maglev-graph-optimizer",
+          "--trace-maglev-inlining",
+          "--trace-maglev-escape-analysis",
+      };
+      static_assert(AllCompilerTraceFlagsAllowed(kMaglevCompilerTraceFlags));
+      flags.emplace_back(kMaglevCompilerTraceFlags[rng.Index(
+          std::size(kMaglevCompilerTraceFlags))]);
+    }
   }
 
   // The flags of all profiles. Turbolev also reads the Maglev assertions in
@@ -1900,16 +2170,17 @@ bool IsAllowedTestFlag(std::string_view flag) {
   if (flag.size() <= 2 || !flag.starts_with("--") || flag.ends_with(".mjs")) {
     return false;
   }
+  const bool has_value = flag.find('=') != std::string_view::npos;
   const std::string name = NormalizedName(flag);
-  if (IsDeniedTestFlagName(name)) {
+  if (IsDeniedTestFlagName(name, has_value)) {
     return false;
   }
   // V8 also reads `--no-foo` and `--nofoo` as the negation of `--foo`.
   if (name.starts_with("--no-")) {
-    return !IsDeniedTestFlagName("--" + name.substr(5));
+    return !IsDeniedTestFlagName("--" + name.substr(5), has_value);
   }
   if (name.starts_with("--no")) {
-    return !IsDeniedTestFlagName("--" + name.substr(4));
+    return !IsDeniedTestFlagName("--" + name.substr(4), has_value);
   }
   return true;
 }
@@ -1926,7 +2197,7 @@ std::vector<std::string> SanitizeTestFlags(const std::vector<std::string>& raw,
     }
     flags.push_back(NormalizedFlag(flag));
   }
-  SanitizeD8Flags(&flags);
+  SanitizeD8FlagsImpl(&flags, {}, TraceGuardMode::kSkip);
   return flags;
 }
 
@@ -2201,12 +2472,38 @@ void D8FlagBlacklist::Filter(std::vector<std::string>* flags) const {
   if (!any_blocked_.load(std::memory_order_acquire)) {
     return;
   }
-  std::scoped_lock<std::mutex> lock(mutex_);
-  flags->erase(std::remove_if(flags->begin(), flags->end(),
-                              [this](const std::string& flag) {
-                                return blocked_.contains(NormalizedName(flag));
-                              }),
-               flags->end());
+  bool block_all_trace = false;
+  bool block_path_trace = false;
+  bool block_cfg_trace = false;
+  {
+    std::scoped_lock<std::mutex> lock(mutex_);
+    block_all_trace = blocked_.contains("--no-concurrent-recompilation");
+    block_path_trace = blocked_.contains("--trace-turbo-path");
+    block_cfg_trace = blocked_.contains("--trace-turbo-cfg-file");
+    flags->erase(
+        std::remove_if(flags->begin(), flags->end(),
+                       [this](const std::string& flag) {
+                         return blocked_.contains(NormalizedName(flag));
+                       }),
+        flags->end());
+  }
+  if (block_all_trace || block_path_trace || block_cfg_trace) {
+    flags->erase(
+        std::remove_if(flags->begin(), flags->end(),
+                       [&](const std::string& flag) {
+                         const std::string name = NormalizedName(flag);
+                         if (block_all_trace && IsCompilerTraceFlag(name)) {
+                           return true;
+                         }
+                         if (block_path_trace && (name == "--trace-turbo" ||
+                                                  name == "--trace-maglev")) {
+                           return true;
+                         }
+                         return block_cfg_trace && name == "--trace-turbo";
+                       }),
+        flags->end());
+  }
+  StripOrphanCompilerTraceRedirects(flags);
 }
 
 std::vector<std::string> D8FlagBlacklist::Blocked() const {

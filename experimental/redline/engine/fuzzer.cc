@@ -2912,8 +2912,13 @@ class Worker {
     const Stopwatch clock;
     PlainCrashRunner runner(CurrentTarget(), info->signature, test.timeout_us);
     runner.set_stop([this] { return stopping(); });
-    auto crashes = [&](const std::vector<std::string>& flags) {
+    auto with_redirects = [&](const std::vector<std::string>& flags) {
       std::vector<std::string> args = flags;
+      RestoreCompilerTraceRedirects(test.flags, &args);
+      return args;
+    };
+    auto crashes = [&](const std::vector<std::string>& flags) {
+      std::vector<std::string> args = with_redirects(flags);
       args.push_back(path);
       return runner.Crashes(args, test.runs, test.needed);
     };
@@ -2950,7 +2955,7 @@ class Worker {
                        config().crash_flag_processes ||
                    clock.ElapsedUs() > budget_us;
           });
-      info->repro_flags = result.flags;
+      info->repro_flags = with_redirects(result.flags);
       info->repro_flag_tests = result.tests + 1;
       const char* end = !result.budget_exhausted  ? ""
                         : stopping()              ? ", the session stopped"
@@ -2958,7 +2963,7 @@ class Worker {
                                                   : ", budget used up";
       info->repro_flags_note =
           StringPrintf("%zu -> %zu flags in %d tests, %d processes, %.0f s%s",
-                       test.flags.size(), result.flags.size(),
+                       test.flags.size(), info->repro_flags.size(),
                        info->repro_flag_tests, runner.processes(),
                        static_cast<double>(clock.ElapsedUs()) / 1e6, end);
     }
@@ -3176,6 +3181,7 @@ class Worker {
         return result;
       }
       std::vector<std::string> args = flags;
+      AppendCompilerTraceRedirects(&args);
       args.push_back(path);
       result.hits = runner.Count(args, planned);
       result.runs = runner.last_runs();
