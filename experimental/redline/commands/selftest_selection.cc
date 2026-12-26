@@ -5789,6 +5789,136 @@ void CheckEs2025Closures(Checker* checker) {
                  shared_natives_ok,
                  shared_natives_ok ? "" : "found a native call");
 
+  auto preds = sample("ValuePredicates", 400, 10700, &ok, &err);
+  const bool preds_ok =
+      ok && any_has(preds, "Number.isNaN(") &&
+      any_has(preds, "Number.isFinite(") &&
+      any_has(preds, "Number.isInteger(") &&
+      any_has(preds, "Number.isSafeInteger(") &&
+      any_has(preds, "Number.parseInt(") && any_has(preds, "isNaN(") &&
+      any_has(preds, "isFinite(") && any_has(preds, "Object.is(") &&
+      any_has(preds, "Object.isFrozen(") && any_has(preds, "Array.isArray(") &&
+      any_has(preds, "Math.") && any_has(preds, "typeof ") &&
+      any_has(preds, "new Number(") &&
+      any_has(preds, "%PrepareFunctionForOptimization(") &&
+      any_has(preds, "%OptimizeFunctionOnNextCall(") &&
+      any_has(preds, "%OptimizeMaglevOnNextCall(") &&
+      any_has(preds, "for (let i");
+  checker->Check(
+      "ValuePredicates: emits built-in predicates, conversions, wrappers, "
+      "guards and optimization requests",
+      preds_ok, preds_ok ? "" : (ok ? "missing ValuePredicates feature" : err));
+  bool preds_natives_ok = generators->Find("ValuePredicates") != nullptr;
+  for (int i = 0; i < 100 && preds_natives_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Random rng(kSeed + 10900 + static_cast<uint64_t>(i));
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    ctx.natives = false;
+    ctx.out = &tree->root()->body;
+    generators->Find("ValuePredicates")->Generate(ctx, ctx.out);
+    const std::string src = fast::Print(tree->root());
+    preds_natives_ok = src.find("%Prepare") == std::string::npos &&
+                       src.find("%Optimize") == std::string::npos;
+  }
+  checker->Check("ValuePredicates: emits no native call when natives=false",
+                 preds_natives_ok,
+                 preds_natives_ok ? "" : "found a native call");
+  // Dynamic scopes and shadowed built-in globals stay safe.
+  bool preds_shadow_ok = generators->Find("ValuePredicates") != nullptr;
+  {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Random rng(kSeed + 11100);
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    ctx.in_dynamic = true;
+    ctx.out = &tree->root()->body;
+    preds_shadow_ok =
+        preds_shadow_ok &&
+        !generators->Find("ValuePredicates")->Generate(ctx, ctx.out) &&
+        ctx.out->empty();
+  }
+  std::string shadow_err;
+  TunableRegistry& preds_reg = TunableRegistry::Instance();
+  const Tunable* reuse_t =
+      preds_reg.Find("generators.ValuePredicates.reuse_visible_chance");
+  preds_shadow_ok = preds_shadow_ok && reuse_t != nullptr;
+  const double saved_reuse = reuse_t != nullptr ? (*reuse_t)() : 0.0;
+  if (preds_shadow_ok) {
+    preds_shadow_ok = preds_reg.Set(
+        "generators.ValuePredicates.reuse_visible_chance", 0.0, &shadow_err);
+  }
+  int preds_generated = 0;
+  for (int i = 0; i < 40 && preds_shadow_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Random rng(kSeed + 11200 + static_cast<uint64_t>(i));
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    for (const char* name : {"NaN", "Infinity", "undefined", "Number", "Object",
+                             "Array", "Symbol", "isNaN"}) {
+      ctx.Declare(name, JsType::kUnknown);
+    }
+    ctx.out = &tree->root()->body;
+    if (generators->Find("ValuePredicates")->Generate(ctx, ctx.out)) {
+      ++preds_generated;
+      b.Invalidate();
+      const auto bad = b.Collect([](fast::Node* n) {
+        if (auto* id = n->As<fast::Identifier>()) {
+          return id->name == "NaN" || id->name == "Infinity" ||
+                 id->name == "undefined" || id->name == "Number" ||
+                 id->name == "Object" || id->name == "Array" ||
+                 id->name == "Symbol" || id->name == "isNaN";
+        }
+        if (auto* lit = n->As<fast::NumericLiteral>()) {
+          return !std::isfinite(lit->value);
+        }
+        return false;
+      });
+      if (!bad.empty()) {
+        preds_shadow_ok = false;
+        shadow_err = fast::Print(tree->root());
+      }
+    }
+  }
+  preds_shadow_ok = preds_shadow_ok && preds_generated > 0;
+  if (reuse_t != nullptr) {
+    std::string restore_err;
+    preds_reg.Set("generators.ValuePredicates.reuse_visible_chance",
+                  saved_reuse, &restore_err);
+  }
+  checker->Check(
+      "ValuePredicates: skips dynamic scopes and avoids shadowed globals",
+      preds_shadow_ok,
+      preds_shadow_ok
+          ? ""
+          : (shadow_err.empty() ? "emitted in dynamic scope" : shadow_err));
+  // `ValuePredicates` returns false when all bindings shadow built-in roots.
+  bool preds_all_shadow_ok = generators->Find("ValuePredicates") != nullptr;
+  {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Random rng(kSeed + 11300);
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    for (const char* name :
+         {"Number", "isNaN", "isFinite", "parseInt", "parseFloat", "Boolean",
+          "String", "Array", "Object", "Math"}) {
+      ctx.Declare(name, JsType::kUnknown);
+    }
+    ctx.out = &tree->root()->body;
+    preds_all_shadow_ok =
+        preds_all_shadow_ok &&
+        !generators->Find("ValuePredicates")->Generate(ctx, ctx.out) &&
+        ctx.out->empty();
+  }
+  checker->Check(
+      "ValuePredicates: returns false when all built-in roots are shadowed",
+      preds_all_shadow_ok,
+      preds_all_shadow_ok ? "" : "emitted with all roots shadowed");
+
   auto cfn = sample("ConstructorFunction", 80, 10100, &ok, &err);
   const bool cfn_ok = ok && any_has(cfn, "this?.constructor || Object");
   checker->Check("ConstructorFunction: emits polymorphic new.target guard",

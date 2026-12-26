@@ -5433,6 +5433,562 @@ GEN(KeyedIc) {
   return true;
 }
 
+// --- ValuePredicates ---------------------------------------------------------
+
+REDLINE_TUNABLE(kValuePredicatesMinValues,
+                "generators.ValuePredicates.min_values", 2, 2, 16,
+                "fewest sample values in the input array");
+REDLINE_TUNABLE(kValuePredicatesMaxValues,
+                "generators.ValuePredicates.max_values", 6, 2, 16,
+                "most sample values in the input array");
+REDLINE_TUNABLE(kValuePredicatesMaxChecks,
+                "generators.ValuePredicates.max_checks", 3, 1, 8,
+                "most predicate or conversion checks per step");
+REDLINE_TUNABLE(kValuePredicatesFunctionChance,
+                "generators.ValuePredicates.function_chance", 0.7, 0, 1,
+                "probability of placing the checks in an optimized function");
+REDLINE_TUNABLE(kValuePredicatesLoopBodyChance,
+                "generators.ValuePredicates.loop_body_chance", 0.5, 0, 1,
+                "probability of looping over the sample array in the function");
+REDLINE_TUNABLE(kValuePredicatesGuardChance,
+                "generators.ValuePredicates.guard_chance", 0.45, 0, 1,
+                "probability of wrapping a check in a type guard");
+REDLINE_TUNABLE(kValuePredicatesNegateGuardChance,
+                "generators.ValuePredicates.negate_guard_chance", 0.25, 0, 1,
+                "probability of negating the type guard condition");
+REDLINE_TUNABLE(
+    kValuePredicatesSpecialNumberChance,
+    "generators.ValuePredicates.special_number_chance", 0.25, 0, 1,
+    "probability that a number literal is `-0`, `NaN`, or infinity");
+REDLINE_TUNABLE(kValuePredicatesHoleChance,
+                "generators.ValuePredicates.hole_chance", 0.15, 0, 1,
+                "probability that a sample array slot is a hole");
+REDLINE_TUNABLE(kValuePredicatesReuseVisibleChance,
+                "generators.ValuePredicates.reuse_visible_chance", 0.2, 0, 1,
+                "probability of adding a visible variable to the sample array");
+REDLINE_TUNABLE(kValuePredicatesWarmupRounds,
+                "generators.ValuePredicates.warmup_rounds", 3, 1, 16,
+                "warm-up rounds before the optimization request");
+REDLINE_TUNABLE(kValuePredicatesTurbofanChance,
+                "generators.ValuePredicates.turbofan_chance", 0.6, 0, 1,
+                "probability of `%OptimizeFunctionOnNextCall` rather than "
+                "`%OptimizeMaglevOnNextCall`");
+
+// Standard ECMA-262 unary predicates and conversions.
+struct ValuePredicateEntry {
+  const char* object;  // Empty for global functions.
+  const char* name;
+  bool can_throw;
+  bool returns_bool;
+};
+
+constexpr ValuePredicateEntry kValuePredicates[] = {
+    {"Number", "isNaN", false, true},
+    {"Number", "isFinite", false, true},
+    {"Number", "isInteger", false, true},
+    {"Number", "isSafeInteger", false, true},
+    {"Number", "parseInt", true, false},
+    {"Number", "parseFloat", true, false},
+    {"", "Number", true, false},
+    {"", "isNaN", true, true},
+    {"", "isFinite", true, true},
+    {"", "parseInt", true, false},
+    {"", "parseFloat", true, false},
+    {"", "Boolean", false, true},
+    {"", "String", true, false},
+    {"Array", "isArray", false, true},
+    {"Object", "isFrozen", false, true},
+    {"Object", "isSealed", false, true},
+    {"Object", "isExtensible", false, true},
+};
+
+constexpr std::string_view kTypeofTags[] = {
+    "undefined", "object", "boolean", "number",
+    "bigint",    "string", "symbol",  "function",
+};
+
+constexpr std::string_view kNumericStrings[] = {
+    "", "0", "-0", "42", "1.5", "NaN", "Infinity", "0x10", " 7 ", "abc",
+};
+
+enum class ValueFamily : uint8_t {
+  kMixed,
+  kNumbers,
+  kStrings,
+  kObjects,
+  kNumbersAndStrings,
+  kNumbersAndNullish,
+  kPrimitives,
+  kCount,
+};
+
+enum class NonFiniteKind : uint8_t { kNaN, kPosInf, kNegInf };
+
+// Emits `NaN` or infinity directly, or via division when shadowed.
+Expression* SafeNonFinite(Tree* t, CodeGen& cg, NonFiniteKind kind) {
+  if (kind == NonFiniteKind::kNaN) {
+    return cg.ImplicitGlobalAllowed("NaN")
+               ? static_cast<Expression*>(mk::Id(t, "NaN"))
+               : mk::Binary(t, BinaryOp::kDiv, mk::Num(t, 0.0),
+                            mk::Num(t, 0.0));
+  }
+  const bool negative = kind == NonFiniteKind::kNegInf;
+  if (cg.ImplicitGlobalAllowed("Infinity")) {
+    Expression* inf = mk::Id(t, "Infinity");
+    return negative ? mk::Unary(t, UnaryOp::kMinus, inf) : inf;
+  }
+  return mk::Binary(t, BinaryOp::kDiv, mk::Num(t, negative ? -1.0 : 1.0),
+                    mk::Num(t, 0.0));
+}
+
+// Replaces `NaN` or infinity literals with arithmetic when shadowed.
+Expression* SafeNumberExpr(Tree* t, CodeGen& cg, Expression* expr) {
+  auto* lit = expr->As<NumericLiteral>();
+  if (lit == nullptr || std::isfinite(lit->value)) {
+    return expr;
+  }
+  const NonFiniteKind kind = std::isnan(lit->value) ? NonFiniteKind::kNaN
+                             : lit->value < 0.0     ? NonFiniteKind::kNegInf
+                                                    : NonFiniteKind::kPosInf;
+  return SafeNonFinite(t, cg, kind);
+}
+
+Expression* PredicateSampleNumber(GenContext& ctx, CodeGen& cg) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  if (r.Chance(kValuePredicatesSpecialNumberChance())) {
+    switch (r.Index(4)) {
+      case 0:
+        return mk::Unary(t, UnaryOp::kMinus, mk::Num(t, 0.0));
+      case 1:
+        return SafeNonFinite(t, cg, NonFiniteKind::kNaN);
+      case 2:
+        return SafeNonFinite(t, cg, NonFiniteKind::kPosInf);
+      default:
+        return SafeNonFinite(t, cg, NonFiniteKind::kNegInf);
+    }
+  }
+  if (r.Coin()) {
+    return SafeNumberExpr(t, cg, cg.Integer());
+  }
+  Expression* raw = SafeNumberExpr(t, cg, cg.Number());
+  auto* lit = raw->As<NumericLiteral>();
+  if (lit != nullptr && std::trunc(lit->value) == lit->value) {
+    lit->value += 0.5;
+  }
+  return raw;
+}
+
+Expression* PredicateNullish(Tree* t, CodeGen& cg, Random& r) {
+  if (r.Coin()) {
+    return mk::Null(t);
+  }
+  return cg.ImplicitGlobalAllowed("undefined")
+             ? static_cast<Expression*>(mk::Undefined(t))
+             : mk::Unary(t, UnaryOp::kVoid, mk::Num(t, 0.0));
+}
+
+Expression* PredicateSampleString(Tree* t, CodeGen& cg, Random& r) {
+  if (r.Coin()) {
+    return mk::Str(t, kNumericStrings[r.Index(std::size(kNumericStrings))]);
+  }
+  return cg.String();
+}
+
+Expression* PredicateSampleObject(GenContext& ctx, CodeGen& cg,
+                                  bool allow_wrappers, bool* may_throw) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  switch (r.Index(allow_wrappers ? 7 : 4)) {
+    case 0:
+      return mk::Object(t, {});
+    case 1:
+      return mk::Array(t, {SafeNumberExpr(t, cg, cg.Integer())});
+    case 2: {
+      const std::string_view p = ctx.builder.FreshName("v");
+      return mk::ArrowExpr(t, {p}, mk::Id(t, p));
+    }
+    case 3:
+      return mk::Object(t, {mk::Prop(t, "v", PredicateSampleNumber(ctx, cg))});
+    case 4:
+      *may_throw = true;
+      return mk::New(t, mk::Id(t, "Number"), {PredicateSampleNumber(ctx, cg)});
+    case 5:
+      *may_throw = true;
+      return mk::New(t, mk::Id(t, "String"), {PredicateSampleString(t, cg, r)});
+    default:
+      *may_throw = true;
+      return mk::New(t, mk::Id(t, "Boolean"), {cg.Boolean()});
+  }
+}
+
+Expression* PredicateSampleValue(GenContext& ctx, CodeGen& cg,
+                                 ValueFamily family, bool allow_symbol,
+                                 bool allow_wrappers, bool* may_throw) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  switch (family) {
+    case ValueFamily::kNumbers:
+      return PredicateSampleNumber(ctx, cg);
+    case ValueFamily::kStrings:
+      return PredicateSampleString(t, cg, r);
+    case ValueFamily::kObjects:
+      return PredicateSampleObject(ctx, cg, allow_wrappers, may_throw);
+    case ValueFamily::kNumbersAndStrings:
+      return r.Coin() ? PredicateSampleNumber(ctx, cg)
+                      : PredicateSampleString(t, cg, r);
+    case ValueFamily::kNumbersAndNullish:
+      return r.Coin() ? PredicateSampleNumber(ctx, cg)
+                      : PredicateNullish(t, cg, r);
+    case ValueFamily::kPrimitives:
+      switch (r.Index(allow_symbol ? 6 : 5)) {
+        case 0:
+          return PredicateSampleNumber(ctx, cg);
+        case 1:
+          return PredicateSampleString(t, cg, r);
+        case 2:
+          return cg.Boolean();
+        case 3:
+          return PredicateNullish(t, cg, r);
+        case 4:
+          *may_throw = true;
+          return cg.BigInt();
+        default:
+          *may_throw = true;
+          return mk::Call(t, mk::Id(t, "Symbol"), {});
+      }
+    case ValueFamily::kMixed:
+    case ValueFamily::kCount:
+      if (r.Index(4) == 0) {
+        return PredicateSampleObject(ctx, cg, allow_wrappers, may_throw);
+      }
+      return PredicateSampleValue(ctx, cg, ValueFamily::kPrimitives,
+                                  allow_symbol, allow_wrappers, may_throw);
+  }
+}
+
+Expression* PredicateCallee(Tree* t, const ValuePredicateEntry& entry) {
+  if (entry.object[0] == '\0') {
+    return mk::Id(t, entry.name);
+  }
+  return mk::Member(t, mk::Id(t, entry.object), entry.name);
+}
+
+// Consumes a predicate or conversion result and updates `acc`.
+Statement* ConsumePredicateResult(GenContext& ctx, CodeGen& cg,
+                                  std::string_view acc, std::string_view result,
+                                  bool returns_bool, int bit_index,
+                                  bool* may_throw) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const double bit =
+      static_cast<double>(1u << static_cast<unsigned>(bit_index));
+  auto set_bit = [&]() -> Statement* {
+    return mk::Block(t, {cg.Stmt(mk::Assign(t, mk::Id(t, acc), mk::Num(t, bit),
+                                            AssignOp::kBitOrAssign))});
+  };
+  if (!returns_bool) {
+    switch (r.Index(6)) {
+      case 0:
+        return mk::If(t,
+                      mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, result),
+                                 mk::Num(t, 0.0)),
+                      set_bit(), nullptr);
+      case 1:
+        *may_throw = true;
+        return mk::If(t,
+                      mk::Binary(t, BinaryOp::kGreaterThan, mk::Id(t, result),
+                                 mk::Num(t, 0.0)),
+                      set_bit(), nullptr);
+      case 2:
+        return mk::If(t,
+                      mk::Binary(t, BinaryOp::kStrictNotEq, mk::Id(t, result),
+                                 mk::Id(t, result)),
+                      set_bit(), nullptr);
+      case 3:
+        *may_throw = true;
+        return cg.Stmt(mk::Assign(
+            t, mk::Id(t, acc),
+            mk::Binary(t, BinaryOp::kBitOr, mk::Id(t, result), mk::Num(t, 0.0)),
+            AssignOp::kAddAssign));
+      case 4:
+        return mk::If(t, mk::Id(t, result), set_bit(), nullptr);
+      default:
+        return cg.Stmt(mk::Id(t, result));
+    }
+  }
+  switch (r.Index(8)) {
+    case 0:
+      return mk::If(t, mk::Id(t, result), set_bit(), nullptr);
+    case 1:
+      return mk::If(t, mk::Unary(t, UnaryOp::kNot, mk::Id(t, result)),
+                    set_bit(), nullptr);
+    case 2:
+      return mk::If(t,
+                    mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, result),
+                               mk::Bool(t, true)),
+                    set_bit(), nullptr);
+    case 3:
+      return mk::If(t,
+                    mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, result),
+                               mk::Bool(t, false)),
+                    set_bit(), nullptr);
+    case 4:
+      return mk::If(t,
+                    mk::Binary(t, BinaryOp::kStrictNotEq, mk::Id(t, result),
+                               mk::Bool(t, true)),
+                    set_bit(), nullptr);
+    case 5:
+      return cg.Stmt(mk::Assign(
+          t, mk::Id(t, acc),
+          mk::Cond(t, mk::Id(t, result), mk::Num(t, bit), mk::Num(t, 0.0)),
+          AssignOp::kAddAssign));
+    case 6: {
+      const LogicalOp op = r.Coin() ? LogicalOp::kAnd : LogicalOp::kOr;
+      Expression* other = mk::Bool(t, r.Coin());
+      return mk::If(t, mk::Logical(t, op, mk::Id(t, result), other), set_bit(),
+                    nullptr);
+    }
+    default:
+      return cg.Stmt(mk::Assign(t, mk::Id(t, acc), mk::Id(t, result),
+                                AssignOp::kAddAssign));
+  }
+}
+
+// Writes checks that apply standard ECMA-262 predicates, conversions, and
+// type guards to varied values and consume the results.
+GEN(ValuePredicates) {
+  if (ctx.in_dynamic) {
+    return false;
+  }
+  std::vector<ValuePredicateEntry> available;
+  for (const ValuePredicateEntry& entry : kValuePredicates) {
+    const std::string_view root =
+        entry.object[0] == '\0' ? entry.name : entry.object;
+    if (cg.ImplicitGlobalAllowed(root)) {
+      available.push_back(entry);
+    }
+  }
+  if (cg.ImplicitGlobalAllowed("Math")) {
+    for (const MathFunction& mf : kMathFunctions) {
+      if (mf.min_args <= 1 && mf.max_args >= 1 &&
+          std::string_view(mf.name) != "sumPrecise") {
+        available.push_back({"Math", mf.name, true, false});
+      }
+    }
+  }
+  if (available.empty()) {
+    return false;
+  }
+  const bool allow_object = cg.ImplicitGlobalAllowed("Object");
+  const bool allow_array = cg.ImplicitGlobalAllowed("Array");
+  const bool allow_symbol = cg.ImplicitGlobalAllowed("Symbol");
+  const bool allow_wrappers = cg.ImplicitGlobalAllowed("Number") &&
+                              cg.ImplicitGlobalAllowed("String") &&
+                              cg.ImplicitGlobalAllowed("Boolean");
+
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const auto family = static_cast<ValueFamily>(
+      r.Index(static_cast<size_t>(ValueFamily::kCount)));
+  const bool in_function = r.Chance(kValuePredicatesFunctionChance());
+  const bool loop_body =
+      in_function && r.Chance(kValuePredicatesLoopBodyChance());
+  bool may_throw = family != ValueFamily::kNumbers;
+
+  const int min_vals = kValuePredicatesMinValues.AsInt();
+  const int max_vals = std::max(min_vals, kValuePredicatesMaxValues.AsInt());
+  const int count = static_cast<int>(r.Range(min_vals, max_vals));
+  std::vector<Expression*> elements;
+  elements.reserve(static_cast<size_t>(count));
+  for (int i = 0; i < count; i++) {
+    if (r.Chance(kValuePredicatesHoleChance())) {
+      elements.push_back(nullptr);
+      continue;
+    }
+    if (r.Chance(kValuePredicatesReuseVisibleChance())) {
+      if (Identifier* vis = cg.Variable(JsType::kUnknown);
+          vis != nullptr && vis->name != "arguments") {
+        elements.push_back(vis);
+        may_throw = true;
+        continue;
+      }
+    }
+    elements.push_back(PredicateSampleValue(ctx, cg, family, allow_symbol,
+                                            allow_wrappers, &may_throw));
+  }
+  const std::string_view values_name = ctx.builder.FreshName("vs");
+  Push(out, mk::Const(t, values_name, mk::Array(t, std::move(elements))));
+
+  const std::string_view x_name = ctx.builder.FreshName("x");
+  const std::string_view acc_name = ctx.builder.FreshName("acc");
+  const int checks = static_cast<int>(
+      r.Range(1, std::max(1, kValuePredicatesMaxChecks.AsInt())));
+  Statements check_stmts;
+  for (int i = 0; i < checks; i++) {
+    Statements single;
+    const std::string_view res_name = ctx.builder.FreshName("r");
+    bool returns_bool = true;
+    const size_t extra = (allow_object ? 1u : 0u) + 3u;
+    const size_t kind = r.Index(available.size() + extra);
+    if (kind < available.size()) {
+      const ValuePredicateEntry& entry = available[kind];
+      returns_bool = entry.returns_bool;
+      if (entry.can_throw) {
+        may_throw = true;
+      }
+      single.push_back(mk::Const(
+          t, res_name,
+          mk::Call(t, PredicateCallee(t, entry), {mk::Id(t, x_name)})));
+    } else if (allow_object && kind == available.size()) {
+      Expression* other = PredicateSampleValue(ctx, cg, family, allow_symbol,
+                                               allow_wrappers, &may_throw);
+      single.push_back(mk::Const(t, res_name,
+                                 mk::CallMethod(t, mk::Id(t, "Object"), "is",
+                                                {mk::Id(t, x_name), other})));
+    } else {
+      const size_t rel = kind - available.size() - (allow_object ? 1u : 0u);
+      if (rel == 0) {
+        const BinaryOp op = CodeGen::RandomComparisonOp(r);
+        Expression* other = PredicateSampleValue(ctx, cg, family, allow_symbol,
+                                                 allow_wrappers, &may_throw);
+        if (op != BinaryOp::kStrictEq && op != BinaryOp::kStrictNotEq) {
+          may_throw = true;
+        }
+        single.push_back(mk::Const(
+            t, res_name, mk::Binary(t, op, mk::Id(t, x_name), other)));
+      } else if (rel == 1) {
+        const UnaryOp op = r.Pick(
+            {UnaryOp::kPlus, UnaryOp::kMinus, UnaryOp::kBitNot, UnaryOp::kNot});
+        returns_bool = op == UnaryOp::kNot;
+        if (!returns_bool) {
+          may_throw = true;
+        }
+        single.push_back(
+            mk::Const(t, res_name, mk::Unary(t, op, mk::Id(t, x_name))));
+      } else {
+        const std::string_view tag =
+            kTypeofTags[r.Index(std::size(kTypeofTags))];
+        single.push_back(mk::Const(
+            t, res_name,
+            mk::Binary(t, BinaryOp::kStrictEq,
+                       mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, x_name)),
+                       mk::Str(t, tag))));
+      }
+    }
+    single.push_back(ConsumePredicateResult(ctx, cg, acc_name, res_name,
+                                            returns_bool, i % 30, &may_throw));
+    if (r.Chance(kValuePredicatesGuardChance())) {
+      const bool negate = r.Chance(kValuePredicatesNegateGuardChance());
+      Expression* cond = nullptr;
+      if (allow_array && r.Index(std::size(kTypeofTags) + 1) == 0) {
+        cond = mk::CallMethod(t, mk::Id(t, "Array"), "isArray",
+                              {mk::Id(t, x_name)});
+        if (negate) {
+          cond = mk::Unary(t, UnaryOp::kNot, cond);
+        }
+      } else {
+        const std::string_view tag =
+            kTypeofTags[r.Index(std::size(kTypeofTags))];
+        cond = mk::Binary(
+            t, negate ? BinaryOp::kStrictNotEq : BinaryOp::kStrictEq,
+            mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, x_name)), mk::Str(t, tag));
+      }
+      check_stmts.push_back(
+          mk::If(t, cond, mk::Block(t, std::move(single)), nullptr));
+    } else {
+      for (Statement* stmt : single) {
+        check_stmts.push_back(stmt);
+      }
+    }
+  }
+
+  if (!in_function) {
+    Push(out, mk::Let(t, acc_name, mk::Num(t, 0.0)));
+    const std::string_view idx = ctx.builder.FreshName("i");
+    Statements inner;
+    inner.push_back(mk::Const(
+        t, x_name, mk::Index(t, mk::Id(t, values_name), mk::Id(t, idx))));
+    for (Statement* stmt : check_stmts) {
+      inner.push_back(stmt);
+    }
+    Statement* loop =
+        mk::CountedLoop(t, idx, mk::Member(t, mk::Id(t, values_name), "length"),
+                        mk::Block(t, std::move(inner)));
+    Push(out, may_throw ? Guarded(ctx, loop) : loop);
+    ctx.Declare(values_name, JsType::kArray, /*is_constant=*/true);
+    ctx.Declare(acc_name, JsType::kNumber);
+    return true;
+  }
+
+  const std::string_view fn_name = ctx.builder.FreshName("f");
+  std::vector<std::string_view> params;
+  std::vector<JsType> param_types;
+  Statements body;
+  body.push_back(mk::Let(t, acc_name, mk::Num(t, 0.0)));
+  if (loop_body) {
+    // Keep the loop free of `try` blocks so the compiler optimizes the loop.
+    const std::string_view idx = ctx.builder.FreshName("i");
+    Statements inner;
+    inner.push_back(mk::Const(
+        t, x_name, mk::Index(t, mk::Id(t, values_name), mk::Id(t, idx))));
+    for (Statement* stmt : check_stmts) {
+      inner.push_back(stmt);
+    }
+    body.push_back(
+        mk::CountedLoop(t, idx, mk::Member(t, mk::Id(t, values_name), "length"),
+                        mk::Block(t, std::move(inner))));
+  } else {
+    const std::string_view item_param = ctx.builder.FreshName("a");
+    params.push_back(item_param);
+    param_types.push_back(JsType::kUnknown);
+    body.push_back(mk::Const(t, x_name, mk::Id(t, item_param)));
+    for (Statement* stmt : check_stmts) {
+      body.push_back(stmt);
+    }
+  }
+  body.push_back(mk::Return(t, mk::Id(t, acc_name)));
+  Push(out, mk::FunctionDecl(t, fn_name, params, std::move(body)));
+  if (ctx.natives) {
+    Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                 {mk::Id(t, fn_name)})));
+  }
+
+  auto emit_pass = [&]() {
+    if (loop_body) {
+      Statement* call = cg.Stmt(mk::Call(t, mk::Id(t, fn_name), {}));
+      Push(out, may_throw ? Guarded(ctx, call) : call);
+      return;
+    }
+    const std::string_view idx = ctx.builder.FreshName("i");
+    Statement* call = cg.Stmt(
+        mk::Call(t, mk::Id(t, fn_name),
+                 {mk::Index(t, mk::Id(t, values_name), mk::Id(t, idx))}));
+    Push(out, mk::CountedLoop(
+                  t, idx, mk::Member(t, mk::Id(t, values_name), "length"),
+                  mk::Block(t, {may_throw ? Guarded(ctx, call) : call})));
+  };
+
+  const int rounds = std::max(1, kValuePredicatesWarmupRounds.AsInt());
+  for (int i = 0; i < rounds; i++) {
+    emit_pass();
+  }
+  if (ctx.natives) {
+    Push(out, cg.Stmt(mk::Native(t,
+                                 r.Chance(kValuePredicatesTurbofanChance())
+                                     ? "OptimizeFunctionOnNextCall"
+                                     : "OptimizeMaglevOnNextCall",
+                                 {mk::Id(t, fn_name)})));
+  }
+  emit_pass();
+
+  // Declares the generated bindings only after the function body finishes.
+  ctx.Declare(values_name, JsType::kArray, /*is_constant=*/true);
+  ctx.Declare(fn_name, JsType::kFunction);
+  ctx.builder.RecordInfo(fn_name).parameters = std::move(param_types);
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -5550,6 +6106,10 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        "keyed load, store, or in across mixed receivers, keys, and "
        "re-entrant hooks",
        1, kRecursive, GenKeyedIc},
+      {"ValuePredicates",
+       "built-in predicates, conversions, and typeof guards over varied value "
+       "families, consumed in branches or expressions, often optimized",
+       1, kNoRequirement, GenValuePredicates},
   };
 }
 
