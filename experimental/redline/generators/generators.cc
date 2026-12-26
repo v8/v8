@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <optional>
 #include <string>
 
 #include "experimental/redline/base/log.h"
@@ -5270,16 +5271,32 @@ REDLINE_TUNABLE(kGeneratorIterateTurbofanChance,
                 "generators.GeneratorIterate.turbofan_chance", 0.5, 0, 1,
                 "probability of %OptimizeFunctionOnNextCall rather than "
                 "%OptimizeMaglevOnNextCall");
+REDLINE_TUNABLE(kGeneratorIterateAsyncChance,
+                "generators.GeneratorIterate.async_chance", 0.0, 0, 1,
+                "probability that the generator function is async");
+REDLINE_TUNABLE(kGeneratorIterateAwaitChance,
+                "generators.GeneratorIterate.await_chance", 0.5, 0, 1,
+                "probability of an extra await inside an async generator");
 
 GEN(GeneratorIterate) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
-  // A generator function with parameters and yields, then runs of it.
+  // A sync or async generator function with parameters and yields.
+  // Skip the draw when `async_chance` is 0 so default streams stay unchanged.
+  const double async_chance = kGeneratorIterateAsyncChance();
+  const bool is_async = async_chance > 0 && r.Chance(async_chance);
   std::string_view name = ctx.builder.FreshName("gen");
-  GenContext nested = ctx.Nested(true, false, false, true);
+  GenContext nested = ctx.Nested(true, false, is_async, true);
   int np = static_cast<int>(r.Range(kGeneratorIterateMinParams.AsInt(),
                                     kGeneratorIterateMaxParams.AsInt()));
   std::vector<Expression*> params = cg.Parameters(nested, np);
+  // Snapshot the parameter scope so an inserted `await` avoids later TDZ names.
+  // Mark `body_used` because `inner.Body` adds bindings to this block later.
+  std::optional<GenContext> param_ctx;
+  if (is_async) {
+    param_ctx.emplace(nested);
+    param_ctx->body_used = true;
+  }
   CodeGen inner(nested);
   Statements body =
       inner.Body(nested, r.SmallCount(kGeneratorIterateMaxStatements.AsInt()));
@@ -5291,14 +5308,23 @@ GEN(GeneratorIterate) {
         body.begin() + static_cast<std::ptrdiff_t>(r.Index(body.size() + 1)),
         y.begin(), y.end());
   }
+  if (is_async && r.Chance(kGeneratorIterateAwaitChance())) {
+    CodeGen pcg(*param_ctx);
+    Statements awaited;
+    GenAwait(*param_ctx, pcg, &awaited);
+    body.insert(
+        body.begin() + static_cast<std::ptrdiff_t>(r.Index(body.size() + 1)),
+        awaited.begin(), awaited.end());
+  }
   FunctionDeclaration* fn =
-      mk::FunctionDecl(t, name, {}, std::move(body), false, true);
+      mk::FunctionDecl(t, name, {}, std::move(body), is_async, true);
   fn->params = std::move(params);
   Push(out, fn);
   ctx.Declare(name, JsType::kFunction);
-  // One run of the generator at `at`: a for-of loop over g(...), or manual
-  // steps of it = g(...).
-  const bool loop = r.Coin();
+  // One run of the generator at `at`: a loop or manual steps on `it = g(...)`.
+  const bool can_loop =
+      !is_async || (ctx.syntax.in_async && !ctx.syntax.in_static_block);
+  const bool loop = can_loop && r.Coin();
   auto run = [&](GenContext& at, Statements* into) {
     CodeGen acg(at);
     Expression* call = acg.CallWithArguments(mk::Id(t, name), np + 1);
@@ -5311,9 +5337,17 @@ GEN(GeneratorIterate) {
           loop_ctx,
           1 + r.SmallCount(kGeneratorIterateLoopMaxStatements.AsInt() - 1));
       into->push_back(mk::ForOf(t, VariableKind::kConst, e, call,
-                                mk::Block(t, std::move(lbody))));
+                                mk::Block(t, std::move(lbody)),
+                                /*is_await=*/is_async));
       return;
     }
+    // Attach an empty rejection handler to async generator step promises.
+    auto settle = [&](Expression* step_expr) -> Expression* {
+      if (!is_async) {
+        return step_expr;
+      }
+      return mk::CallMethod(t, step_expr, "catch", {mk::Arrow(t, {}, {})});
+    };
     into->push_back(acg.Declare(call, JsType::kObject, "it"));
     std::string_view it_name = LastDeclared(at);
     int steps = 1 + r.SmallCount(kGeneratorIterateMaxSteps.AsInt() - 1);
@@ -5321,11 +5355,10 @@ GEN(GeneratorIterate) {
       if (r.Chance(kGeneratorIterateThrowChance())) {
         // The generator gets the exception at its yield, and it can catch
         // it there. Otherwise the try statement here catches it.
-        into->push_back(mk::Try(
-            t,
-            {acg.Stmt(mk::CallMethod(t, mk::Id(t, it_name), "throw",
-                                     {acg.Value(JsType::kUnknown, 1)}))},
-            ctx.builder.FreshName("e"), {}));
+        Expression* thrown = settle(mk::CallMethod(
+            t, mk::Id(t, it_name), "throw", {acg.Value(JsType::kUnknown, 1)}));
+        into->push_back(
+            mk::Try(t, {acg.Stmt(thrown)}, ctx.builder.FreshName("e"), {}));
         continue;
       }
       std::vector<Expression*> args;
@@ -5335,8 +5368,8 @@ GEN(GeneratorIterate) {
       const char* step =
           r.Chance(kGeneratorIterateNextChance()) ? "next" : "return";
       into->push_back(acg.Declare(
-          mk::CallMethod(t, mk::Id(t, it_name), step, std::move(args)),
-          JsType::kObject));
+          settle(mk::CallMethod(t, mk::Id(t, it_name), step, std::move(args))),
+          is_async ? JsType::kPromise : JsType::kObject));
     }
   };
   if (!r.Chance(kGeneratorIterateOptimizeChance())) {
@@ -7520,8 +7553,7 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
   add("AsyncIife", "(async () => { ... await ... })()", 1, kRecursive,
       GenAsyncIife);
   add("GeneratorIterate",
-      "function* g(a) {...}; for (const x of g(v)) / it.next(), sometimes "
-      "optimized",
+      "sync or async generator g(a), iterated or stepped, sometimes optimized",
       1, kRecursive, GenGeneratorIterate);
   add("PromiseThen", "promise.then(v => ..., e => ...)", 1, kRecursive,
       GenPromiseThen);

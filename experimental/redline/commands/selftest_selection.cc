@@ -39,6 +39,7 @@
 #include "experimental/redline/fast/lexer.h"
 #include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/printer.h"
+#include "experimental/redline/fast/requirements.h"
 #include "experimental/redline/generators/codegen.h"
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/values_generators.h"
@@ -2752,6 +2753,159 @@ void CheckBuiltinsAndWorkers(Checker* checker) {
   const bool osr_ok = set_ok && any_has(osr, "%OptimizeOsr(1)");
   checker->Check("OsrLoop: emits %OptimizeOsr(1)", osr_ok,
                  osr_ok ? "" : "missing %OptimizeOsr(1)");
+
+  auto check_async_gen = [&](int n, auto setup, bool allow_for_await,
+                             bool require_for_await, bool require_next,
+                             std::string* why) -> bool {
+    Generator* gen = generators->Find("GeneratorIterate");
+    if (gen == nullptr) {
+      *why = "missing GeneratorIterate";
+      return false;
+    }
+    bool saw_for_await = false;
+    bool saw_next = false;
+    auto has_for_await_stmt = [](const auto& self,
+                                 const fast::Statement* stmt) -> bool {
+      if (const auto* fof = stmt->As<fast::ForOfStatement>()) {
+        return fof->is_await;
+      }
+      if (const auto* loop = stmt->As<fast::ForStatement>()) {
+        return loop->body != nullptr && self(self, loop->body);
+      }
+      if (const auto* block = stmt->As<fast::BlockStatement>()) {
+        return std::any_of(
+            block->body.begin(), block->body.end(),
+            [&](const fast::Statement* s) { return self(self, s); });
+      }
+      return false;
+    };
+    for (int i = 0; i < n; i++) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Builder builder(tree.get(), &rng, &env);
+      GenContext ctx(builder, *generators, env);
+      ctx.out = &tree->root()->body;
+      setup(ctx);
+      if (!gen->Generate(ctx, ctx.out) || ctx.out->empty()) {
+        *why = "generation failed";
+        return false;
+      }
+      std::string src = fast::Print(tree->root());
+      std::string parse_src =
+          allow_for_await ? ("async function _() {\n" + src + "\n}\n") : src;
+      fast::ParseError local_err;
+      if (!fast::Parser::ParseScript(parse_src, fast::ParseOptions(),
+                                     &local_err)) {
+        *why = "parse failed: " + local_err.message;
+        return false;
+      }
+      const auto* fn = ctx.out->front()->As<fast::FunctionDeclaration>();
+      if (fn == nullptr || !fn->is_async || !fn->is_generator ||
+          fn->body == nullptr) {
+        *why = "first statement is not async function*";
+        return false;
+      }
+      bool has_direct_await = false;
+      std::set<std::string_view> lexical_names;
+      for (const fast::Statement* st : fn->body->body) {
+        if (const auto* es = st->As<fast::ExpressionStatement>()) {
+          if (es->expression != nullptr &&
+              es->expression->As<fast::AwaitExpression>() != nullptr) {
+            has_direct_await = true;
+          }
+        } else if (const auto* vd = st->As<fast::VariableDeclaration>()) {
+          for (const fast::VariableDeclarator* d : vd->declarations) {
+            if (d->init != nullptr &&
+                d->init->As<fast::AwaitExpression>() != nullptr) {
+              has_direct_await = true;
+            }
+            if (vd->declaration_kind != fast::VariableKind::kVar) {
+              if (const auto* id = d->target != nullptr
+                                       ? d->target->As<fast::Identifier>()
+                                       : nullptr) {
+                if (!lexical_names.insert(id->name).second) {
+                  *why = "duplicate lexical binding in async generator body";
+                  return false;
+                }
+              }
+            }
+          }
+        } else if (const auto* inner_fn = st->As<fast::FunctionDeclaration>()) {
+          if (inner_fn->name != nullptr &&
+              !lexical_names.insert(inner_fn->name->name).second) {
+            *why = "duplicate function binding in async generator body";
+            return false;
+          }
+        } else if (const auto* cls = st->As<fast::ClassDeclaration>()) {
+          if (cls->name != nullptr &&
+              !lexical_names.insert(cls->name->name).second) {
+            *why = "duplicate class binding in async generator body";
+            return false;
+          }
+        }
+      }
+      if (!has_direct_await) {
+        *why = "missing direct await in async generator body";
+        return false;
+      }
+      const bool needs_async =
+          fast::AnalyzeRequirements(tree->root()).needs_async;
+      if (!allow_for_await && needs_async) {
+        *why = "emitted outer async syntax in disallowed context";
+        return false;
+      }
+      bool outer_for_await = false;
+      for (size_t j = 1; j < ctx.out->size(); j++) {
+        if (has_for_await_stmt(has_for_await_stmt, (*ctx.out)[j])) {
+          outer_for_await = true;
+        }
+      }
+      saw_for_await |= outer_for_await;
+      if (!outer_for_await) {
+        if (src.find(".catch(() => {})") == std::string::npos) {
+          *why = "missing rejection handler on manual async step";
+          return false;
+        }
+        if (src.find(".next(") != std::string::npos) {
+          saw_next = true;
+        }
+      }
+    }
+    if (require_for_await && !saw_for_await) {
+      *why = "never emitted outer for-await in async context";
+      return false;
+    }
+    if (require_next && !saw_next) {
+      *why = "never emitted manual next() step";
+      return false;
+    }
+    return true;
+  };
+  std::string agen_err;
+  set_ok = TunableRegistry::Instance().Set(
+               "generators.GeneratorIterate.async_chance", 1.0, &terr) &&
+           TunableRegistry::Instance().Set(
+               "generators.GeneratorIterate.await_chance", 1.0, &terr);
+  bool agen_ok =
+      set_ok &&
+      check_async_gen(
+          30, [](GenContext&) {}, false, false, true, &agen_err) &&
+      check_async_gen(
+          40, [](GenContext& c) { c.syntax.in_async = true; }, true, true, true,
+          &agen_err) &&
+      check_async_gen(
+          20,
+          [](GenContext& c) {
+            c.syntax.in_async = true;
+            c.syntax.in_static_block = true;
+          },
+          false, false, false, &agen_err) &&
+      TunableRegistry::Instance().Set("codegen.declare.shared_name_chance", 1.0,
+                                      &terr) &&
+      check_async_gen(100, [](GenContext&) {}, false, false, false, &agen_err);
+  TunableRegistry::Instance().Reset();
+  checker->Check("GeneratorIterate: async_chance emits valid async generators",
+                 agen_ok, agen_ok ? "" : (!terr.empty() ? terr : agen_err));
 
   set_ok = TunableRegistry::Instance().Set(
                "generators.ClassDecl.super_class_chance", 1.0, &terr) &&
