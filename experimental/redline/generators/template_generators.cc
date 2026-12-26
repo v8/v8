@@ -7,6 +7,7 @@
 // bodies inside the structure come from the other generators.
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,11 +61,13 @@ Expression* WellKnownSymbol(Tree* t, std::string_view name) {
 // A name from the first `size` names of a small shared pool, like Fuzzilli's
 // custom property names (JavaScriptEnvironment.swift:307). Objects that use
 // names of one small pool often share maps and transitions.
+constexpr std::string_view kPoolNames[] = {"a", "b", "c", "d",
+                                           "e", "f", "g", "h"};
+
 std::string_view PoolName(Random& r, int size) {
-  static constexpr std::string_view kPool[] = {"a", "b", "c", "d",
-                                               "e", "f", "g", "h"};
-  constexpr int kPoolSize = sizeof(kPool) / sizeof(kPool[0]);
-  return kPool[r.Index(static_cast<size_t>(std::clamp(size, 1, kPoolSize)))];
+  constexpr int kPoolSize = static_cast<int>(std::size(kPoolNames));
+  return kPoolNames[r.Index(
+      static_cast<size_t>(std::clamp(size, 1, kPoolSize)))];
 }
 
 // --- RegExpPaths ------------------------------------------------------------
@@ -921,14 +924,34 @@ REDLINE_TUNABLE(kProtoAssignSeqSuperClassChance,
                 "generators.ProtoAssignSeq.super_class_chance", 0.5, 0, 1,
                 "probability that a class extends a visible class or a builtin "
                 "constructor");
+REDLINE_TUNABLE(kProtoAssignSeqLiteralChance,
+                "generators.ProtoAssignSeq.literal_chance", 0.7, 0, 1,
+                "probability that a non-function prototype store uses a "
+                "literal");
+REDLINE_TUNABLE(kProtoAssignSeqFunctionValueChance,
+                "generators.ProtoAssignSeq.function_value_chance", 0.35, 0, 1,
+                "probability that a prototype store assigns a function");
+REDLINE_TUNABLE(kProtoAssignSeqEagerFunctionChance,
+                "generators.ProtoAssignSeq.eager_function_chance", 0.5, 0, 1,
+                "probability that a generated function expression keeps "
+                "parentheses");
+REDLINE_TUNABLE(kProtoAssignSeqUniqueNamesChance,
+                "generators.ProtoAssignSeq.unique_names_chance", 0.8, 0, 1,
+                "probability that prototype stores pick distinct names first");
+REDLINE_TUNABLE(kProtoAssignSeqReturnTargetChance,
+                "generators.ProtoAssignSeq.return_target_chance", 0.4, 0, 1,
+                "probability that the outer function returns the instance or "
+                "target");
 
-// Fuzzilli's ProtoAssignSeqOptFuzzer (V8CommonProfile.swift:1220-1266). In a
-// containing function, the program makes a plain function, an arrow, a
-// generator, an async function, a constructor or a class. It reads the
-// prototype, stores 2-10 primitives to `prototype.<name>` in a row and calls
-// `new` in a try block. Arrows, generators and async functions are not
-// constructors. The proto_seq mode of ShapeChange (generators.cc) is a
-// simpler version.
+// Based on Fuzzilli's `ProtoAssignSeqOptFuzzer`
+// (`V8CommonProfile.swift:1220-1266`). Inside an outer function, it makes a
+// plain function, arrow, generator, async function, constructor, or class. It
+// writes `prototype.<name>` in a row and calls `new` in a `try` block. Arrows,
+// generators, and async functions are not constructors. Unlike the Fuzzilli
+// template, it can store literals or parenthesized functions and select
+// distinct names first. It can also return the instance or target and wrap the
+// outer function in a parenthesized `const` expression. The `proto_seq` mode
+// of `ShapeChange` (`generators.cc`) is a simpler version.
 GEN(ProtoAssignSeq) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
@@ -1018,17 +1041,42 @@ GEN(ProtoAssignSeq) {
         t, mk::Member(t, mk::Id(t, fn), "prototype"), mk::Object(t, {}))));
   }
   PushAll(&outer, o_cg.Body(o_ctx, r.SmallCount(max_statements)));
+  const int clamped_pool =
+      std::clamp(pool, 1, static_cast<int>(std::size(kPoolNames)));
+  std::vector<std::string_view> unique_names;
+  if (r.Chance(kProtoAssignSeqUniqueNamesChance())) {
+    unique_names.assign(kPoolNames, kPoolNames + clamped_pool);
+    for (int i = clamped_pool - 1; i > 0; i--) {
+      std::swap(unique_names[static_cast<size_t>(i)],
+                unique_names[r.Index(static_cast<size_t>(i + 1))]);
+    }
+  }
   const int min_stores = kProtoAssignSeqMinStores.AsInt();
   const int stores = static_cast<int>(r.Range(
       min_stores, std::max(min_stores, kProtoAssignSeqMaxStores.AsInt())));
   for (int i = 0; i < stores; i++) {
-    JsType type = r.Pick({JsType::kNumber, JsType::kString, JsType::kBoolean,
-                          JsType::kBigInt, JsType::kNullish});
-    outer.push_back(o_cg.Stmt(
-        mk::Assign(t,
-                   mk::Member(t, mk::Member(t, mk::Id(t, fn), "prototype"),
-                              PoolName(r, pool)),
-                   o_cg.Value(type, 1))));
+    std::string_view prop_name = i < static_cast<int>(unique_names.size())
+                                     ? unique_names[static_cast<size_t>(i)]
+                                     : PoolName(r, pool);
+    Expression* value = nullptr;
+    if (r.Chance(kProtoAssignSeqFunctionValueChance())) {
+      value = o_cg.FunctionValue(o_ctx.depth + 1);
+      if (auto* fn_expr = value->As<FunctionExpression>()) {
+        fn_expr->parenthesized = r.Chance(kProtoAssignSeqEagerFunctionChance());
+      }
+    } else {
+      JsType type = r.Pick({JsType::kNumber, JsType::kString, JsType::kBoolean,
+                            JsType::kBigInt, JsType::kNullish});
+      if (r.Chance(kProtoAssignSeqLiteralChance())) {
+        // Use `null` because `undefined` is an identifier, not a literal.
+        value = type == JsType::kNullish ? mk::Null(t) : o_cg.Literal(type);
+      } else {
+        value = o_cg.Value(type, 1);
+      }
+    }
+    outer.push_back(o_cg.Stmt(mk::Assign(
+        t, mk::Member(t, mk::Member(t, mk::Id(t, fn), "prototype"), prop_name),
+        value)));
   }
 
   // V8CommonProfile.swift:1254-1261.
@@ -1036,14 +1084,26 @@ GEN(ProtoAssignSeq) {
   PushAll(&outer,
           o_cg.DeclareGuarded(mk::New(t, mk::Id(t, fn), o_cg.Arguments(0, 2)),
                               JsType::kObject, "o"));
+  std::string_view instance = LastDeclared(o_ctx);
   PushAll(&outer, o_cg.Body(o_ctx, r.SmallCount(max_statements)));
-  outer.push_back(mk::Return(t, o_cg.Value(JsType::kUnknown, 1)));
-  FunctionDeclaration* decl =
-      mk::FunctionDecl(t, outer_name, {}, std::move(outer));
+  Expression* ret = r.Chance(kProtoAssignSeqReturnTargetChance())
+                        ? mk::Id(t, r.Coin() ? instance : fn)
+                        : o_cg.Value(JsType::kUnknown, 1);
+  outer.push_back(mk::Return(t, ret));
   const size_t outer_arity = outer_params.size();
-  decl->params = std::move(outer_params);
-  Push(out, decl);
-  ctx.Declare(outer_name, JsType::kFunction);
+  if (r.Chance(kProtoAssignSeqEagerFunctionChance())) {
+    FunctionExpression* fn_expr = mk::Function(t, "", {}, std::move(outer));
+    fn_expr->params = std::move(outer_params);
+    fn_expr->parenthesized = true;
+    Push(out, mk::Const(t, outer_name, fn_expr));
+    ctx.Declare(outer_name, JsType::kFunction, true);
+  } else {
+    FunctionDeclaration* decl =
+        mk::FunctionDecl(t, outer_name, {}, std::move(outer));
+    decl->params = std::move(outer_params);
+    Push(out, decl);
+    ctx.Declare(outer_name, JsType::kFunction);
+  }
 
   // V8CommonProfile.swift:1263-1264.
   PushAll(out,

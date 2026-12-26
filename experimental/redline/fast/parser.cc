@@ -3129,6 +3129,9 @@ Expression* Parser::ParseParenthesized() {
     return nullptr;
   }
   if (items.size() == 1) {
+    if (auto* fn = items[0]->As<FunctionExpression>()) {
+      fn->parenthesized = true;
+    }
     return items[0];
   }
   SequenceExpression* sequence = New<SequenceExpression>(items[0]->start);

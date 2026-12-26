@@ -1856,6 +1856,57 @@ void CheckEdgeCases(Checker* checker) {
             : StringPrintf("bad_arrow=%d printed=`%s`",
                            bad_arrow_rejected ? 1 : 0, paren_printed.c_str()));
 
+    // Keep parentheses on function expressions for the eager-compile hint.
+    auto parse_and_print = [&](std::string_view src, bool is_module,
+                               std::string* out_err) -> std::string {
+      fast::ParseError local_err;
+      auto parsed = is_module
+                        ? fast::Parser::ParseModule(src, opts, &local_err)
+                        : fast::Parser::ParseScript(src, opts, &local_err);
+      if (parsed == nullptr) {
+        *out_err = local_err.message;
+        return "";
+      }
+      auto copy = parsed->Copy();
+      return copy != nullptr ? fast::Print(copy->root()) : "";
+    };
+    std::string fn_err, mod_err, mod_call_err;
+    const std::string paren_fn_printed = parse_and_print(
+        "let f = (function() {}); let g = function() {}; "
+        "let h = ((function() {})); let af = (async function*() {}); "
+        "(function() {}); (function() {})(); (function() {}()); "
+        "new (function() {})(); async(function() {});",
+        false, &fn_err);
+    const std::string paren_mod_printed =
+        parse_and_print("export default (function() {});", true, &mod_err);
+    const std::string paren_mod_call_printed = parse_and_print(
+        "export default (function() {})();", true, &mod_call_err);
+    const bool paren_fn_ok =
+        paren_fn_printed.find("let f = (function() {});") !=
+            std::string::npos &&
+        paren_fn_printed.find("let g = function() {};") != std::string::npos &&
+        paren_fn_printed.find("let h = (function() {});") !=
+            std::string::npos &&
+        paren_fn_printed.find("let af = (async function*() {});") !=
+            std::string::npos &&
+        paren_fn_printed.find("\n(function() {});\n") != std::string::npos &&
+        paren_fn_printed.find("\n(function() {})();\n") != std::string::npos &&
+        paren_fn_printed.find("\n(function() {}());\n") != std::string::npos &&
+        paren_fn_printed.find("((function") == std::string::npos &&
+        paren_fn_printed.find("new (function() {})();") != std::string::npos &&
+        paren_fn_printed.find("async(function() {});") != std::string::npos &&
+        paren_mod_printed == "export default (function() {});\n" &&
+        paren_mod_call_printed == "export default (function() {})();\n";
+    checker->Check(
+        "printer: parenthesized function expressions stay "
+        "parenthesized without double wrapping",
+        paren_fn_ok,
+        StringPrintf("fn=`%s` fn_err=`%s` mod=`%s` mod_err=`%s` mod_call=`%s` "
+                     "mod_call_err=`%s`",
+                     paren_fn_printed.c_str(), fn_err.c_str(),
+                     paren_mod_printed.c_str(), mod_err.c_str(),
+                     paren_mod_call_printed.c_str(), mod_call_err.c_str()));
+
     std::string deep = "let x = 0";
     for (int i = 0; i < 1300; i++) {
       deep += " + 1";

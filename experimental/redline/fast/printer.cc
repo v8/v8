@@ -1254,9 +1254,10 @@ class Printer {
     switch (left->kind) {
       case NodeKind::kObjectExpression:
       case NodeKind::kObjectPattern:
-      case NodeKind::kFunctionExpression:
       case NodeKind::kClassExpression:
         return true;
+      case NodeKind::kFunctionExpression:
+        return !left->Cast<FunctionExpression>()->parenthesized;
       case NodeKind::kIdentifier:
         return left->Cast<Identifier>()->name == "let" && parent != nullptr &&
                parent->Is<MemberExpression>() &&
@@ -1270,7 +1271,10 @@ class Printer {
   // `async function`, or `class`.
   static bool StartsWithExportDefaultForbiddenToken(const Expression* e) {
     const Expression* left = LeftmostExpression(e);
-    return left->Is<FunctionExpression>() || left->Is<ClassExpression>();
+    if (const auto* fn = left->As<FunctionExpression>()) {
+      return !fn->parenthesized;
+    }
+    return left->Is<ClassExpression>();
   }
 
   static bool StartsWithObjectLiteral(const Expression* e) {
@@ -1425,9 +1429,17 @@ class Printer {
         Emit('}');
         break;
       }
-      case NodeKind::kFunctionExpression:
-        PrintFunction(e->Cast<FunctionExpression>(), e);
+      case NodeKind::kFunctionExpression: {
+        const auto* fn = e->Cast<FunctionExpression>();
+        if (fn->parenthesized) {
+          Emit('(');
+          PrintFunction(fn, e);
+          Emit(')');
+        } else {
+          PrintFunction(fn, e);
+        }
         break;
+      }
       case NodeKind::kArrowFunctionExpression:
         PrintArrow(e->Cast<ArrowFunctionExpression>());
         break;

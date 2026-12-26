@@ -611,6 +611,8 @@ struct ObjectExpression : Expression {
 
 struct FunctionExpression : Expression, FunctionData {
   NODE_BOILERPLATE(FunctionExpression, Expression)
+  // Keeps parentheses for the parser eager-compile hint.
+  bool parenthesized = false;
 };
 
 struct ArrowFunctionExpression : Expression, FunctionData {

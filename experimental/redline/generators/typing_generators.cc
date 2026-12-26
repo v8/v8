@@ -850,6 +850,139 @@ GEN(EvalCode) {
   return true;
 }
 
+REDLINE_TUNABLE(kRealmEvalMaxStatements, "generators.RealmEval.max_statements",
+                3, 1, 32, "most generated statements in the realm script");
+REDLINE_TUNABLE(kRealmEvalWrapFunctionChance,
+                "generators.RealmEval.wrap_function_chance", 0.4, 0, 1,
+                "probability to wrap the script in a parenthesized function");
+REDLINE_TUNABLE(kRealmEvalCallWrappedChance,
+                "generators.RealmEval.call_wrapped_chance", 0.8, 0, 1,
+                "probability to call the returned function when wrapped");
+REDLINE_TUNABLE(kRealmEvalNewRealmChance,
+                "generators.RealmEval.new_realm_chance", 0.25, 0, 1,
+                "probability to evaluate in a new realm at top level");
+REDLINE_TUNABLE(kRealmEvalReEvalChance, "generators.RealmEval.re_eval_chance",
+                0.4, 0, 1,
+                "probability to evaluate the same script string again");
+REDLINE_TUNABLE(kRealmEvalGcBeforeReEvalChance,
+                "generators.RealmEval.gc_before_re_eval_chance", 0.5, 0, 1,
+                "probability to call gc() before the second evaluation at top "
+                "level");
+
+// Compiles and runs generated code with `Realm.eval` in `d8`.
+// `Realm.eval` runs the script compilation pipeline and the script cache.
+GEN(RealmEval) {
+  static thread_local bool in_realm_eval = false;
+  if (in_realm_eval) {
+    return false;
+  }
+  struct DepthGuard {
+    explicit DepthGuard(bool* flag) : flag_(flag) { *flag_ = true; }
+    ~DepthGuard() { *flag_ = false; }
+    bool* flag_;
+  } guard(&in_realm_eval);
+
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const bool wrap_function = r.Chance(kRealmEvalWrapFunctionChance());
+  // Start a fresh script context with no outer bindings, syntax, or AST slot.
+  GenContext code(ctx.builder, ctx.generators, ctx.env);
+  code.syntax.in_function = wrap_function;
+  code.syntax.has_arguments = wrap_function;
+  code.depth = ctx.depth + 1;
+  code.max_depth = ctx.max_depth;
+  code.expr_depth = ctx.expr_depth;
+  code.natives = ctx.natives;
+
+  CodeGen ccg(code);
+  Statements body =
+      ccg.Body(code, 1 + r.SmallCount(kRealmEvalMaxStatements.AsInt() - 1));
+  if (body.empty()) {
+    return false;
+  }
+
+  fast::PrintOptions options;
+  options.pretty = false;
+  std::string source;
+  if (wrap_function) {
+    if (!code.visible.empty()) {
+      body.push_back(mk::Return(t, mk::Id(t, code.visible.front().name)));
+    }
+    FunctionExpression* fn = mk::Function(t, "", {}, std::move(body));
+    fn->parenthesized = true;
+    source = fast::Print(fn, options);
+  } else {
+    for (const Statement* statement : body) {
+      if (!source.empty()) {
+        source += ' ';
+      }
+      source += fast::Print(statement, options);
+    }
+  }
+
+  auto push_all = [&](const std::vector<Statement*>& stmts) {
+    out->insert(out->end(), stmts.begin(), stmts.end());
+  };
+  auto current_realm = [&]() {
+    return mk::CallMethod(t, mk::Id(t, "Realm"), "current", {});
+  };
+  // Create realms and call `gc()` only at top level.
+  const bool top_level =
+      ctx.depth == 0 && !ctx.syntax.in_loop && !ctx.syntax.in_function &&
+      !ctx.syntax.in_static_block && !ctx.syntax.in_class_field;
+  auto maybe_new_realm = [&](std::string_view* realm_var) -> Expression* {
+    if (top_level && r.Chance(kRealmEvalNewRealmChance())) {
+      std::string_view method =
+          r.Coin() ? "create" : "createAllowCrossRealmAccess";
+      push_all(
+          cg.DeclareGuarded(mk::CallMethod(t, mk::Id(t, "Realm"), method, {}),
+                            JsType::kNumber, "rl"));
+      std::string_view name = ctx.visible.front().name;
+      if (realm_var != nullptr) {
+        *realm_var = name;
+      }
+      return mk::Id(t, name);
+    }
+    return nullptr;
+  };
+
+  std::string_view src_name = ctx.builder.FreshName("src");
+  out->push_back(mk::Const(t, src_name, mk::Str(t, source)));
+  ctx.Declare(src_name, JsType::kString, true);
+
+  std::string_view realm1_var;
+  Expression* realm1 = maybe_new_realm(&realm1_var);
+  if (realm1 == nullptr) {
+    realm1 = current_realm();
+  }
+  push_all(cg.DeclareGuarded(mk::CallMethod(t, mk::Id(t, "Realm"), "eval",
+                                            {realm1, mk::Id(t, src_name)}),
+                             JsType::kUnknown, "r"));
+  std::string_view res_name = ctx.visible.front().name;
+
+  if (wrap_function && r.Chance(kRealmEvalCallWrappedChance())) {
+    push_all(cg.DeclareGuarded(mk::Call(t, mk::Id(t, res_name), {}),
+                               JsType::kUnknown, "v"));
+  }
+
+  if (r.Chance(kRealmEvalReEvalChance())) {
+    if (top_level && r.Chance(kRealmEvalGcBeforeReEvalChance())) {
+      Statement* gc_stmt = cg.Stmt(mk::Call(t, mk::Id(t, "gc"), {}));
+      out->push_back(mk::Try(t, {gc_stmt}, ctx.builder.FreshName("e"), {}));
+    }
+    Expression* realm2 = maybe_new_realm(nullptr);
+    if (realm2 == nullptr) {
+      realm2 = !realm1_var.empty() && r.Coin()
+                   ? static_cast<Expression*>(mk::Id(t, realm1_var))
+                   : current_realm();
+    }
+    Statement* eval2 = cg.Stmt(mk::CallMethod(t, mk::Id(t, "Realm"), "eval",
+                                              {realm2, mk::Id(t, src_name)}));
+    out->push_back(mk::Try(t, {eval2}, ctx.builder.FreshName("e"), {}));
+  }
+  return true;
+}
+
 REDLINE_TUNABLE(kBuiltinReassignMaxStatements,
                 "generators.BuiltinReassign.max_statements", 3, 0, 32,
                 "most generated statements that run while the global has its "
@@ -939,6 +1072,10 @@ void RegisterTypingGenerators(
       "{ const s = Intl; try { Intl = v; ... } catch {} finally { Intl = s; } "
       "}",
       0.4, kRecursive, GenBuiltinReassign);
+  add("RealmEval",
+      "const s = \"<generated code>\"; Realm.eval(realm, s) with optional "
+      "re-evaluation",
+      0.4, kRecursive, GenRealmEval);
 }
 
 }  // namespace redline
