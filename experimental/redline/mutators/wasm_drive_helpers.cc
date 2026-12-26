@@ -1546,10 +1546,54 @@ Expression* MaybeBuildCrossLinkFunctionImport(
       setup_stmts->push_back(GuardedTry(
           b, {mk::ExprStmt(t, mk::Assign(t, mk::Id(t, tmp), safe_prop))}));
     }
-    Expression* is_fn = mk::Binary(
+    // Optionally wrap the linked export with JSPI wrappers.
+    bool maybe_suspending = false;
+    std::string_view susp_ok_var;
+    if (cl.jspi_wrap_chance > 0.0 && r.Chance(cl.jspi_wrap_chance)) {
+      const size_t wrap_choices = cl.used_bare_promising != nullptr ? 3 : 2;
+      const size_t wrap_kind = r.Index(wrap_choices);
+      if (wrap_kind == 0) {
+        Expression* prom = mk::CallMethod(t, mk::Id(t, "WebAssembly"),
+                                          "promising", {mk::Id(t, tmp)});
+        Expression* wrapped = mk::New(
+            t, mk::Member(t, mk::Id(t, "WebAssembly"), "Suspending"), {prom});
+        maybe_suspending = true;
+        susp_ok_var = b.FreshName("wsp");
+        setup_stmts->push_back(mk::Let(t, susp_ok_var, mk::Bool(t, false)));
+        if (cl.used_suspending != nullptr) {
+          *cl.used_suspending = true;
+        }
+        setup_stmts->push_back(IfFunctionGuard(
+            t, tmp,
+            {GuardedTry(
+                b, {mk::ExprStmt(t, mk::Assign(t, mk::Id(t, tmp), wrapped)),
+                    mk::ExprStmt(t, mk::Assign(t, mk::Id(t, susp_ok_var),
+                                               mk::Bool(t, true)))})}));
+      } else if (wrap_kind == 1) {
+        // Passing a Wasm export to `WebAssembly.Suspending` throws `TypeError`.
+        Expression* probe =
+            mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Suspending"),
+                    {mk::Id(t, tmp)});
+        setup_stmts->push_back(
+            IfFunctionGuard(t, tmp, {GuardedTry(b, {mk::ExprStmt(t, probe)})}));
+      } else {
+        Expression* wrapped = mk::CallMethod(t, mk::Id(t, "WebAssembly"),
+                                             "promising", {mk::Id(t, tmp)});
+        *cl.used_bare_promising = true;
+        setup_stmts->push_back(IfFunctionGuard(
+            t, tmp,
+            {GuardedTry(b, {mk::ExprStmt(
+                               t, mk::Assign(t, mk::Id(t, tmp), wrapped))})}));
+      }
+    }
+    Expression* is_valid = mk::Binary(
         t, BinaryOp::kStrictEq, mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, tmp)),
         mk::Str(t, "function"));
-    return mk::Cond(t, is_fn, mk::Id(t, tmp), build_fallback_stub());
+    if (maybe_suspending) {
+      is_valid = mk::Logical(t, fast::LogicalOp::kOr, is_valid,
+                             mk::Id(t, susp_ok_var));
+    }
+    return mk::Cond(t, is_valid, mk::Id(t, tmp), build_fallback_stub());
   }
 
   // Skip JS-incompatible signatures cleanly when no `kWasmToWasm` provider

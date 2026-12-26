@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -118,6 +119,10 @@ REDLINE_TUNABLE(kStreamingNegativeChance,
                 "mutators.WasmJsDrive.streaming_negative_chance", 0.0, 0.0, 1.0,
                 "probability of calling streaming APIs with truncated or bad "
                 "bytes");
+REDLINE_TUNABLE(
+    kObservableImportChance, "mutators.WasmJsDrive.observable_import_chance",
+    0.0, 0.0, 1.0,
+    "probability to wrap async or streaming imports with a getter or Proxy");
 
 // JSPI tunables.
 REDLINE_TUNABLE(kJspiMaxExports, "mutators.WasmJsDrive.max_jspi_exports", 2, 1,
@@ -131,10 +136,397 @@ REDLINE_TUNABLE(kJspiTierUpChance, "mutators.WasmJsDrive.jspi_tier_up_chance",
 REDLINE_TUNABLE(
     kJspiDebugHookChance, "mutators.WasmJsDrive.jspi_debug_hook_chance", 0.0,
     0.0, 1.0, "probability to toggle d8.debugger around WebAssembly.promising");
+REDLINE_TUNABLE(
+    kPromisingBoundaryChance, "mutators.WasmJsDrive.promising_boundary_chance",
+    0.0, 0.0, 1.0,
+    "probability to probe WebAssembly.promising wrappers across JS APIs");
+
+// Builds `typeof Realm === "object" && Realm && typeof Realm.<m> ===
+// "function"`.
+Expression* BuildHasRealmMethodExpr(Tree* t, std::string_view method) {
+  Expression* is_obj = mk::Binary(
+      t, BinaryOp::kStrictEq,
+      mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, "Realm")), mk::Str(t, "object"));
+  Expression* is_fn = mk::Binary(
+      t, BinaryOp::kStrictEq,
+      mk::Unary(t, UnaryOp::kTypeof, mk::Member(t, mk::Id(t, "Realm"), method)),
+      mk::Str(t, "function"));
+  return mk::Logical(
+      t, fast::LogicalOp::kAnd, is_obj,
+      mk::Logical(t, fast::LogicalOp::kAnd, mk::Id(t, "Realm"), is_fn));
+}
+
+// Emits a `Proxy` or getter import wrapper with a one-shot hook.
+// Returns the wrapper variable name, or an empty view if no runtime import
+// exists.
+std::string_view EmitObservableImportObject(
+    DriveState& ds, const CompileOptionsInfo& compile_opts,
+    std::string_view bytes_var, std::string_view base_import_var,
+    std::vector<Statement*>* out) {
+  std::vector<std::pair<std::string_view, std::vector<std::string_view>>> mods;
+  for (const wasm::ImportInfo& imp : ds.analysis.imports) {
+    if (compile_opts.IsCompileTimeImport(imp, ds.analysis)) {
+      continue;
+    }
+    auto it = std::ranges::find_if(mods, [&](const auto& entry) {
+      return entry.first == imp.module_name;
+    });
+    if (it == mods.end()) {
+      mods.push_back({imp.module_name, {imp.field_name}});
+    } else if (std::ranges::find(it->second, imp.field_name) ==
+               it->second.end()) {
+      it->second.push_back(imp.field_name);
+    }
+  }
+  if (mods.empty()) {
+    return {};
+  }
+
+  Tree* t = ds.tree();
+  Random& r = ds.rng();
+  const auto& target_entry = mods[r.Index(mods.size())];
+  std::string_view target_mod = target_entry.first;
+
+  std::vector<Statement*> hook_stmts;
+  switch (r.Index(5)) {
+    case 0:
+      hook_stmts.push_back(MaybeGcStmt(ds.b));
+      break;
+    case 1: {
+      // Construct a `WebAssembly.Memory` with an accessor descriptor.
+      std::vector<Statement*> max_body;
+      if (r.Coin()) {
+        max_body.push_back(mk::Throw(
+            t, mk::New(t, mk::Id(t, "RangeError"), {mk::Str(t, "wdesc")})));
+      } else {
+        max_body.push_back(mk::Return(t, mk::Num(t, 2)));
+      }
+      Expression* desc = mk::Object(
+          t, {mk::Prop(t, "initial", mk::Num(t, 1)),
+              mk::Accessor(t, "maximum",
+                           mk::Function(t, "", {}, std::move(max_body)),
+                           /*getter=*/true)});
+      hook_stmts.push_back(mk::ExprStmt(
+          t, mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Memory"),
+                     {desc})));
+      break;
+    }
+    case 2:
+      hook_stmts.push_back(mk::Throw(
+          t, mk::New(t, mk::Id(t, "TypeError"), {mk::Str(t, "wimp")})));
+      break;
+    case 3: {
+      std::string_view err_var = ds.b.FreshName("werr");
+      hook_stmts.push_back(GuardedTry(
+          ds.b,
+          {mk::Const(t, err_var,
+                     mk::New(t, mk::Id(t, "Error"), {mk::Str(t, "wtrace")})),
+           mk::ExprStmt(t, mk::Member(t, mk::Id(t, err_var), "stack")),
+           mk::ExprStmt(t,
+                        mk::CallMethod(t, mk::Id(t, "WebAssembly"), "validate",
+                                       {mk::Id(t, bytes_var)}))}));
+      break;
+    }
+    case 4: {
+      // Probe safe `Realm` methods during asynchronous import lookup.
+      static constexpr std::array<const char*, 4> kRealmMethods = {
+          "create",
+          "createAllowCrossRealmAccess",
+          "current",
+          "eval",
+      };
+      const char* method = kRealmMethods[r.Index(kRealmMethods.size())];
+      std::vector<Expression*> args;
+      if (std::string_view(method) == "eval") {
+        args.push_back(mk::Num(t, 0));
+        args.push_back(mk::Str(t, "0"));
+      }
+      hook_stmts.push_back(mk::If(
+          t, BuildHasRealmMethodExpr(t, method),
+          mk::Block(
+              t, {GuardedTry(
+                     ds.b, {mk::ExprStmt(
+                               t, mk::CallMethod(t, mk::Id(t, "Realm"), method,
+                                                 std::move(args)))})})));
+      break;
+    }
+  }
+
+  std::string_view fired_var = ds.b.FreshName("wob");
+  std::string_view obs_var = ds.b.FreshName("wobs");
+  out->push_back(mk::Let(t, fired_var, mk::Bool(t, false)));
+  out->push_back(mk::Let(t, obs_var, mk::Id(t, base_import_var)));
+
+  std::vector<Statement*> once_body;
+  once_body.push_back(
+      mk::ExprStmt(t, mk::Assign(t, mk::Id(t, fired_var), mk::Bool(t, true))));
+  for (Statement* s : hook_stmts) {
+    once_body.push_back(s);
+  }
+  Statement* run_once =
+      mk::If(t, mk::Unary(t, UnaryOp::kNot, mk::Id(t, fired_var)),
+             mk::Block(t, std::move(once_body)));
+
+  if (r.Coin()) {
+    std::string_view tp = ds.b.FreshName("wt");
+    std::string_view pp = ds.b.FreshName("wp");
+    std::string_view rp = ds.b.FreshName("wr");
+    std::vector<Statement*> trap_body = {
+        run_once,
+        mk::Return(
+            t, mk::CallMethod(t, mk::Id(t, "Reflect"), "get",
+                              {mk::Id(t, tp), mk::Id(t, pp), mk::Id(t, rp)})),
+    };
+    Expression* handler = mk::Object(
+        t,
+        {mk::Method(t, "get",
+                    mk::Function(t, "", {tp, pp, rp}, std::move(trap_body)))});
+    Expression* proxy =
+        mk::New(t, mk::Id(t, "Proxy"), {mk::Id(t, base_import_var), handler});
+    out->push_back(GuardedTry(
+        ds.b, {mk::ExprStmt(t, mk::Assign(t, mk::Id(t, obs_var), proxy))}));
+    return obs_var;
+  }
+
+  std::string_view copy_var = ds.b.FreshName("wcp");
+  std::string_view mod_val_var = ds.b.FreshName("wmv");
+  std::vector<Statement*> setup = {
+      mk::Const(
+          t, copy_var,
+          mk::CallMethod(t, mk::Id(t, "Object"), "assign",
+                         {MakeNullProtoObject(t), mk::Id(t, base_import_var)})),
+      mk::Const(t, mod_val_var, OwnPropAccess(t, base_import_var, target_mod)),
+  };
+  if (!target_entry.second.empty() && r.Coin()) {
+    std::string_view target_field =
+        target_entry.second[r.Index(target_entry.second.size())];
+    std::string_view sub_var = ds.b.FreshName("wsb");
+    std::string_view field_val_var = ds.b.FreshName("wfv");
+    Expression* is_sub_obj = mk::Logical(
+        t, fast::LogicalOp::kAnd, mk::Id(t, mod_val_var),
+        mk::Binary(t, BinaryOp::kStrictEq,
+                   mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, mod_val_var)),
+                   mk::Str(t, "object")));
+    setup.push_back(mk::Const(
+        t, sub_var,
+        mk::CallMethod(t, mk::Id(t, "Object"), "assign",
+                       {MakeNullProtoObject(t),
+                        mk::Cond(t, is_sub_obj, mk::Id(t, mod_val_var),
+                                 MakeNullProtoObject(t))})));
+    setup.push_back(
+        mk::Const(t, field_val_var, OwnPropAccess(t, sub_var, target_field)));
+    Expression* field_desc = mk::Object(
+        t,
+        {mk::Prop(t, "enumerable", mk::Bool(t, true)),
+         mk::Prop(t, "configurable", mk::Bool(t, true)),
+         mk::Method(t, "get",
+                    mk::Function(
+                        t, "", {},
+                        {run_once, mk::Return(t, mk::Id(t, field_val_var))}))});
+    setup.push_back(mk::ExprStmt(
+        t, mk::CallMethod(
+               t, mk::Id(t, "Object"), "defineProperty",
+               {mk::Id(t, sub_var), mk::Str(t, target_field), field_desc})));
+    Expression* mod_data_desc =
+        mk::Object(t, {mk::Prop(t, "value", mk::Id(t, sub_var)),
+                       mk::Prop(t, "enumerable", mk::Bool(t, true)),
+                       mk::Prop(t, "configurable", mk::Bool(t, true)),
+                       mk::Prop(t, "writable", mk::Bool(t, true))});
+    setup.push_back(mk::ExprStmt(
+        t, mk::CallMethod(
+               t, mk::Id(t, "Object"), "defineProperty",
+               {mk::Id(t, copy_var), mk::Str(t, target_mod), mod_data_desc})));
+  } else {
+    Expression* mod_desc = mk::Object(
+        t, {mk::Prop(t, "enumerable", mk::Bool(t, true)),
+            mk::Prop(t, "configurable", mk::Bool(t, true)),
+            mk::Method(t, "get",
+                       mk::Function(t, "", {},
+                                    {run_once,
+                                     mk::Return(t, mk::Id(t, mod_val_var))}))});
+    setup.push_back(mk::ExprStmt(
+        t, mk::CallMethod(
+               t, mk::Id(t, "Object"), "defineProperty",
+               {mk::Id(t, copy_var), mk::Str(t, target_mod), mod_desc})));
+  }
+  setup.push_back(
+      mk::ExprStmt(t, mk::Assign(t, mk::Id(t, obs_var), mk::Id(t, copy_var))));
+  out->push_back(GuardedTry(ds.b, std::move(setup)));
+  return obs_var;
+}
+
+// Probes `prom_var` across `WebAssembly.promising`, `Suspending`, `Table`,
+// `Global`, and optional reference-taking exports.
+void EmitPromisingBoundaryProbes(DriveState& ds, std::string_view prom_var,
+                                 const BoundFuncExport& bf, bool callable_sig,
+                                 const std::vector<BoundFuncExport>& funcs,
+                                 std::vector<Statement*>* steps) {
+  Tree* t = ds.tree();
+  // Double-wrapping a promising wrapper must throw `TypeError`.
+  steps->push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, "WebAssembly"), "promising",
+                                      {mk::Id(t, prom_var)}))}));
+
+  // Wrapping a promising wrapper in `WebAssembly.Suspending` keeps a valid
+  // suspending callable.
+  std::string_view susp_var = ds.b.FreshName("wps");
+  steps->push_back(mk::Let(t, susp_var, mk::Null(t)));
+  steps->push_back(GuardedTry(
+      ds.b, {mk::ExprStmt(
+                t, mk::Assign(t, mk::Id(t, susp_var),
+                              mk::New(t,
+                                      mk::Member(t, mk::Id(t, "WebAssembly"),
+                                                 "Suspending"),
+                                      {mk::Id(t, prom_var)})))}));
+
+  // Probe `anyfunc` table and global boundaries with `prom_var` and `susp_var`.
+  auto make_anyfunc_table_desc = [&]() {
+    return mk::Object(t, {mk::Prop(t, "element", mk::Str(t, "anyfunc")),
+                          mk::Prop(t, "initial", mk::Num(t, 1))});
+  };
+  auto make_anyfunc_global_desc = [&]() {
+    return mk::Object(t, {mk::Prop(t, "value", mk::Str(t, "anyfunc")),
+                          mk::Prop(t, "mutable", mk::Bool(t, true))});
+  };
+  steps->push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(
+          t, mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Table"),
+                     {make_anyfunc_table_desc(), mk::Id(t, prom_var)}))}));
+  std::string_view tab_var = ds.b.FreshName("wpt");
+  steps->push_back(GuardedTry(
+      ds.b,
+      {mk::Const(t, tab_var,
+                 mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Table"),
+                         {make_anyfunc_table_desc()})),
+       GuardedTry(
+           ds.b, {mk::ExprStmt(
+                     t, mk::CallMethod(t, mk::Id(t, tab_var), "set",
+                                       {mk::Num(t, 0), mk::Id(t, prom_var)}))}),
+       GuardedTry(
+           ds.b, {mk::ExprStmt(
+                     t, mk::CallMethod(t, mk::Id(t, tab_var), "grow",
+                                       {mk::Num(t, 1), mk::Id(t, prom_var)}))}),
+       GuardedTry(ds.b,
+                  {mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, tab_var), "set",
+                                                  {mk::Num(t, 0),
+                                                   mk::Id(t, susp_var)}))})}));
+
+  steps->push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(
+          t, mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Global"),
+                     {make_anyfunc_global_desc(), mk::Id(t, prom_var)}))}));
+  std::string_view glob_var = ds.b.FreshName("wpg");
+  steps->push_back(GuardedTry(
+      ds.b,
+      {mk::Const(t, glob_var,
+                 mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Global"),
+                         {make_anyfunc_global_desc()})),
+       GuardedTry(
+           ds.b,
+           {mk::ExprStmt(
+               t, mk::Assign(t, mk::Member(t, mk::Id(t, glob_var), "value"),
+                             mk::Id(t, prom_var)))})}));
+
+  // Pass `prom_var` into one `funcref` export and one `externref` export.
+  bool passed_funcref = false;
+  bool passed_externref = false;
+  for (const BoundFuncExport& target : funcs) {
+    if (passed_funcref && passed_externref) {
+      break;
+    }
+    if (!ds.IsCallableSignature(target.sig)) {
+      continue;
+    }
+    bool has_func = false;
+    bool has_ext = false;
+    for (const wasm::ValueType& pt : target.sig.params) {
+      if (pt.kind == wasm::ValueTypeKind::kFuncRef) {
+        has_func = true;
+      } else if (pt.kind == wasm::ValueTypeKind::kExternRef) {
+        has_ext = true;
+      }
+    }
+    const bool use_func = has_func && !passed_funcref;
+    const bool use_ext = has_ext && !passed_externref;
+    if (!use_func && !use_ext) {
+      continue;
+    }
+    std::vector<Expression*> args;
+    args.reserve(target.sig.params.size());
+    for (const wasm::ValueType& pt : target.sig.params) {
+      if ((use_func && pt.kind == wasm::ValueTypeKind::kFuncRef) ||
+          (use_ext && pt.kind == wasm::ValueTypeKind::kExternRef)) {
+        args.push_back(mk::Id(t, prom_var));
+      } else {
+        args.push_back(ds.MakeTypedArg(pt));
+      }
+    }
+    steps->push_back(IfFunctionGuard(
+        t, target.var_name,
+        {GuardedTry(ds.b,
+                    {mk::ExprStmt(t, mk::Call(t, mk::Id(t, target.var_name),
+                                              std::move(args)))})}));
+    passed_funcref = passed_funcref || use_func;
+    passed_externref = passed_externref || use_ext;
+  }
+
+  // Exercise JS-to-Wasm wrapper inlining checks on a promising wrapper.
+  if (callable_sig && ds.natives) {
+    std::string_view caller_var = ds.b.FreshName("wpc");
+    std::string_view res_var = ds.b.FreshName("wpr");
+    std::vector<std::string_view> pnames;
+    std::vector<Expression*> fwd_args;
+    pnames.reserve(bf.sig.params.size());
+    fwd_args.reserve(bf.sig.params.size());
+    for (size_t i = 0; i < bf.sig.params.size(); ++i) {
+      std::string_view pn = ds.b.FreshName("pa");
+      pnames.push_back(pn);
+      fwd_args.push_back(mk::Id(t, pn));
+    }
+    std::vector<Statement*> caller_body = {
+        mk::Const(t, res_var,
+                  mk::Call(t, mk::Id(t, prom_var), std::move(fwd_args))),
+        wasm_js_drive::MakeCatchIfThenableStmt(t, res_var),
+        mk::Return(t, mk::Id(t, res_var)),
+    };
+    steps->push_back(mk::Const(
+        t, caller_var,
+        mk::Function(t, "", std::move(pnames), std::move(caller_body))));
+    steps->push_back(GuardedTry(
+        ds.b, {mk::ExprStmt(t, mk::Native(t, "PrepareFunctionForOptimization",
+                                          {mk::Id(t, caller_var)})),
+               mk::ExprStmt(t, mk::Call(t, mk::Id(t, caller_var),
+                                        ds.MakeArgsForSig(bf.sig, false))),
+               mk::ExprStmt(t, mk::Call(t, mk::Id(t, caller_var),
+                                        ds.MakeArgsForSig(bf.sig, true))),
+               mk::ExprStmt(t, mk::Native(t, "OptimizeFunctionOnNextCall",
+                                          {mk::Id(t, caller_var)})),
+               mk::ExprStmt(t, mk::Call(t, mk::Id(t, caller_var),
+                                        ds.MakeArgsForSig(bf.sig, false)))}));
+  }
+}
 
 }  // namespace
 
 namespace wasm_js_drive {
+
+// Emits a `catch(() => {})` guard for a promise-like value.
+Statement* MakeCatchIfThenableStmt(Tree* t, std::string_view val_var) {
+  Expression* has_catch = mk::Logical(
+      t, fast::LogicalOp::kAnd, mk::Id(t, val_var),
+      mk::Binary(t, BinaryOp::kStrictEq,
+                 mk::Unary(t, UnaryOp::kTypeof,
+                           mk::Member(t, mk::Id(t, val_var), "catch")),
+                 mk::Str(t, "function")));
+  return mk::If(
+      t, has_catch,
+      mk::Block(t,
+                {mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, val_var), "catch",
+                                                {mk::Arrow(t, {}, {})}))}));
+}
 
 // Mode 3: compile once, instantiate two instances sharing imported resources,
 // run re-entrant JS imports, exercise exported memories/tables/globals/tags
@@ -819,13 +1211,27 @@ bool EmitCompilePathsMode(DriveState& ds, const TargetBinding& binding,
     }
   }
 
+  std::string_view obs_import_var;
+  bool obs_on_stream = false;
+  if ((want_async || want_stream) && kObservableImportChance() > 0.0 &&
+      r.Chance(kObservableImportChance())) {
+    obs_import_var = EmitObservableImportObject(
+        ds, compile_opts, binding.bytes_var, built.import_obj_var, out);
+    if (!obs_import_var.empty()) {
+      obs_on_stream = want_stream && (!want_async || r.Coin());
+    }
+  }
+
   // Async `WebAssembly.validate`, `compile`, and `instantiate`.
   if (want_async) {
     did_async = true;
     std::vector<Expression*> val_args = {mk::Id(t, binding.bytes_var)};
     std::vector<Expression*> comp_args = {mk::Id(t, binding.bytes_var)};
+    std::string_view async_imp = (!obs_import_var.empty() && !obs_on_stream)
+                                     ? obs_import_var
+                                     : built.import_obj_var;
     std::vector<Expression*> inst_args = {mk::Id(t, binding.bytes_var),
-                                          mk::Id(t, built.import_obj_var)};
+                                          mk::Id(t, async_imp)};
     if (Expression* o = make_opts()) {
       val_args.push_back(o);
     }
@@ -889,9 +1295,17 @@ bool EmitCompilePathsMode(DriveState& ds, const TargetBinding& binding,
         mk::CallMethod(t, mk::Id(t, "Promise"), "resolve",
                        {mk::Id(t, binding.bytes_var)}),
     };
+    Expression* is_src = mk::Id(t, binding.bytes_var);
+    std::string_view stream_imp = built.import_obj_var;
+    if (!obs_import_var.empty() && obs_on_stream) {
+      stream_imp = obs_import_var;
+      if (r.Coin()) {
+        is_src = mk::CallMethod(t, mk::Id(t, "Promise"), "resolve", {is_src});
+      }
+    }
     std::vector<Expression*> is_args = {
-        mk::Id(t, binding.bytes_var),
-        mk::Id(t, built.import_obj_var),
+        is_src,
+        mk::Id(t, stream_imp),
     };
     if (Expression* o = make_opts()) {
       cs_args.push_back(o);
@@ -1009,6 +1423,9 @@ bool EmitJspiMode(DriveState& ds, const TargetBinding& binding,
   const int max_jspi = kJspiMaxExports.AsInt();
   const bool use_dbg_hook =
       kJspiDebugHookChance() > 0.0 && r.Chance(kJspiDebugHookChance());
+  const bool want_boundary =
+      kPromisingBoundaryChance() > 0.0 && r.Chance(kPromisingBoundaryChance());
+  bool probed_callable = false;
   int wrapped = 0;
   std::vector<Statement*> jspi_calls;
   for (const BoundFuncExport& bf : funcs) {
@@ -1038,8 +1455,39 @@ bool EmitJspiMode(DriveState& ds, const TargetBinding& binding,
           t, mk::Native(t, "WasmTierUpFunction", {mk::Id(t, bf.var_name)})));
       steps.push_back(emit_prom_call(true));
     }
+    if (want_boundary && !probed_callable) {
+      probed_callable = true;
+      EmitPromisingBoundaryProbes(ds, prom_var, bf, /*callable_sig=*/true,
+                                  funcs, &steps);
+    }
     jspi_calls.push_back(
         IfFunctionGuard(t, bf.var_name, {GuardedTry(ds.b, std::move(steps))}));
+  }
+
+  if (want_boundary) {
+    // Wrap up to 1 non-callable export and check its API boundaries.
+    for (const BoundFuncExport& bf : funcs) {
+      if (ds.IsCallableSignature(bf.sig)) {
+        continue;
+      }
+      ++wrapped;
+      std::string_view prom_var = ds.b.FreshName("wpf");
+      std::string_view res_var = ds.b.FreshName("wpr");
+      std::vector<Statement*> steps = {
+          mk::Const(t, prom_var,
+                    mk::CallMethod(t, mk::Id(t, "WebAssembly"), "promising",
+                                   {mk::Id(t, bf.var_name)})),
+          GuardedTry(
+              ds.b,
+              {mk::Const(t, res_var, mk::Call(t, mk::Id(t, prom_var), {})),
+               wasm_js_drive::MakeCatchIfThenableStmt(t, res_var)}),
+      };
+      EmitPromisingBoundaryProbes(ds, prom_var, bf, /*callable_sig=*/false,
+                                  funcs, &steps);
+      jspi_calls.push_back(IfFunctionGuard(
+          t, bf.var_name, {GuardedTry(ds.b, std::move(steps))}));
+      break;
+    }
   }
 
   if (wrapped == 0) {

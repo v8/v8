@@ -99,9 +99,13 @@ struct CrossLinkOptions {
   double js_func_chance = 0.65;
   double callable_shape_chance = 0.45;
   double evil_import_chance = 0.45;
+  double jspi_wrap_chance = 0.0;
   int max_depth = 2;
   int call_budget = 32;
   int* remaining_helper_modules = nullptr;
+  bool* used_suspending = nullptr;
+  // Non-null enables bare `WebAssembly.promising` wrapping and records use.
+  bool* used_bare_promising = nullptr;
 };
 
 struct RuntimeImportOptions {

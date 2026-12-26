@@ -19,6 +19,7 @@
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/mutators/wasm_drive_helpers.h"
 #include "experimental/redline/mutators/wasm_js_drive_internal.h"
+#include "experimental/redline/wasm/module_edit.h"
 #include "experimental/redline/wasm/typing.h"
 
 namespace redline {
@@ -98,6 +99,10 @@ REDLINE_TUNABLE(kCrossLinkCallableShapeChance,
 REDLINE_TUNABLE(
     kEvilImportChance, "mutators.WasmJsDrive.evil_import_chance", 0.45, 0.0,
     1.0, "probability to return evil boundary or coercion values from imports");
+REDLINE_TUNABLE(kCrossLinkJspiWrapChance,
+                "mutators.WasmJsDrive.cross_link_jspi_wrap_chance", 0.0, 0.0,
+                1.0,
+                "probability to wrap linked Wasm imports with JSPI wrappers");
 REDLINE_TUNABLE(kCrossLinkWarmupCalls,
                 "mutators.WasmJsDrive.cross_link_warmup_calls", 3, 1, 16,
                 "warmup call count for driven Wasm exports in cross-link mode");
@@ -525,10 +530,20 @@ bool EmitCrossLinkMode(DriveState& ds, const TargetBinding& binding,
   cl_opts.wasm_to_wasm_chance = kCrossLinkWasmToWasmChance();
   cl_opts.js_func_chance = kCrossLinkJsFuncChance();
   cl_opts.callable_shape_chance = kCrossLinkCallableShapeChance();
+  const bool has_start_section = std::ranges::any_of(
+      m2_analysis->sections,
+      [](const auto& sec) { return sec.id == wasm::kSectionStart; });
+  bool used_suspending = false;
+  bool used_bare_promising = false;
   cl_opts.evil_import_chance = kEvilImportChance();
+  cl_opts.jspi_wrap_chance = kCrossLinkJspiWrapChance();
   cl_opts.max_depth = kCrossLinkMaxDepth.AsInt();
   cl_opts.call_budget = kCrossLinkCallBudget.AsInt();
   cl_opts.remaining_helper_modules = &remaining_helpers;
+  cl_opts.used_suspending = &used_suspending;
+  if (!has_start_section) {
+    cl_opts.used_bare_promising = &used_bare_promising;
+  }
 
   // Cascade (a): match other Wasm modules first by `canonical_id` in one epoch.
   int fallback_instances_built = 0;
@@ -742,6 +757,16 @@ bool EmitCrossLinkMode(DriveState& ds, const TargetBinding& binding,
   std::vector<BoundFuncExport> funcs = CollectExportedFunctions(*m2_analysis);
   BindExportedFunctions(cl_ds, safe_exp, &funcs, out);
 
+  // Skip exports that can invoke a bare `WebAssembly.promising` import,
+  // because a trapping provider returns an unhandled rejected promise.
+  auto may_invoke_import = [&](const BoundFuncExport& bf) {
+    if (!bf.is_defined) {
+      return true;
+    }
+    return bf.func_index >= m2_analysis->func_reaches_all.size() ||
+           m2_analysis->func_reaches_all[bf.func_index] != 0;
+  };
+
   // Drive callable exports, favoring functions that can reach imports.
   std::vector<size_t> driven_indices;
   for (size_t i = 0; i < funcs.size(); ++i) {
@@ -751,7 +776,7 @@ bool EmitCrossLinkMode(DriveState& ds, const TargetBinding& binding,
     const bool reaches_imp =
         funcs[i].func_index < m2_analysis->func_reaches_all.size() &&
         m2_analysis->func_reaches_all[funcs[i].func_index] != 0;
-    if (reaches_imp) {
+    if (reaches_imp && (!used_bare_promising || !may_invoke_import(funcs[i]))) {
       driven_indices.push_back(i);
     }
   }
@@ -762,7 +787,8 @@ bool EmitCrossLinkMode(DriveState& ds, const TargetBinding& binding,
     const bool reaches_imp =
         funcs[i].func_index < m2_analysis->func_reaches_all.size() &&
         m2_analysis->func_reaches_all[funcs[i].func_index] != 0;
-    if (!reaches_imp) {
+    if (!reaches_imp &&
+        (!used_bare_promising || !may_invoke_import(funcs[i]))) {
       driven_indices.push_back(i);
     }
   }
@@ -786,11 +812,26 @@ bool EmitCrossLinkMode(DriveState& ds, const TargetBinding& binding,
       steps.push_back(
           MakeCallFnStmt(cl_ds, bf.var_name, bf.sig, /*prefer_alt=*/true));
     }
+    if (used_suspending && driven_count == 0) {
+      // Call the first driven export through `WebAssembly.promising` so a
+      // suspending import can suspend without throwing `SuspendError`.
+      std::string_view pvar = ds.b.FreshName("wcp");
+      std::string_view rvar = ds.b.FreshName("wcr");
+      steps.push_back(wasm_drive::GuardedTry(
+          ds.b,
+          {mk::Const(t, pvar,
+                     mk::CallMethod(t, mk::Id(t, "WebAssembly"), "promising",
+                                    {mk::Id(t, bf.var_name)})),
+           mk::Const(
+               t, rvar,
+               mk::Call(t, mk::Id(t, pvar), cl_ds.MakeArgsForSig(bf.sig))),
+           wasm_js_drive::MakeCatchIfThenableStmt(t, rvar)}));
+    }
     out->push_back(IfFunctionGuard(t, bf.var_name, std::move(steps)));
     ++driven_count;
   }
 
-  if (driven_count == 0) {
+  if (driven_count == 0 && !used_bare_promising) {
     if (const BoundFuncExport* primary =
             PickPreferredCallable(cl_ds, funcs, /*prefer_import_reach=*/true,
                                   /*prefer_throw_reach=*/false)) {

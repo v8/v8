@@ -121,6 +121,9 @@ fast::Statement* MakeCallFnStmt(DriveState& ds, std::string_view fn_var,
 
 fast::Expression* BuildHasD8PropExpr(fast::Tree* t, std::string_view prop);
 
+fast::Statement* MakeCatchIfThenableStmt(fast::Tree* t,
+                                         std::string_view val_var);
+
 void MaybeEmitCodeLogging(DriveState& ds, std::vector<fast::Statement*>* out);
 
 void MaybeEmitJsApiProbes(DriveState& ds, std::string_view tag_var,
