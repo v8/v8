@@ -14,6 +14,7 @@
 #include "experimental/redline/core/ast_builder.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/generators/shapes_generators.h"
+#include "include/v8-value-serializer-version.h"
 
 namespace redline {
 
@@ -244,6 +245,10 @@ GEN(RegExpPaths) {
 
 // --- SerializerRoundTrip ----------------------------------------------------
 
+// The serializer header holds 1 version tag byte and 1 version number byte.
+constexpr int kSerializerHeaderBytes = 2;
+static_assert(v8::CurrentValueSerializerFormatVersion() < 128);
+
 REDLINE_TUNABLE(kSerializerRoundTripVariableChance,
                 "generators.SerializerRoundTrip.variable_chance", 0.6, 0, 1,
                 "probability to serialize a visible variable rather than a new "
@@ -253,18 +258,32 @@ REDLINE_TUNABLE(kSerializerRoundTripFlipChance,
                 "probability that a change flips one bit rather than replaces "
                 "the byte");
 REDLINE_TUNABLE(kSerializerRoundTripMaxIndex,
-                "generators.SerializerRoundTrip.max_index", 99, 0, 4095,
-                "largest index of a changed byte");
-REDLINE_TUNABLE(kSerializerRoundTripSmallIndexChance,
-                "generators.SerializerRoundTrip.small_index_chance", 0.5, 0, 1,
-                "probability that the index of a changed byte is at most "
-                "small_index_max, because small values have short encodings");
-REDLINE_TUNABLE(kSerializerRoundTripSmallIndexMax,
-                "generators.SerializerRoundTrip.small_index_max", 15, 0, 4095,
-                "largest small index of a changed byte");
+                "generators.SerializerRoundTrip.max_index", 4095, 0, 65535,
+                "largest random offset reduced modulo the active byte range");
+REDLINE_TUNABLE(kSerializerRoundTripHeaderChance,
+                "generators.SerializerRoundTrip.header_chance", 0.15, 0, 1,
+                "probability to include the header bytes in the byte edit "
+                "range");
 REDLINE_TUNABLE(kSerializerRoundTripMaxExtraChanges,
                 "generators.SerializerRoundTrip.max_extra_changes", 1, 0, 16,
                 "changes of the buffer after the first one (geometric)");
+REDLINE_TUNABLE(kSerializerRoundTripSpliceChance,
+                "generators.SerializerRoundTrip.splice_chance", 0.25, 0, 1,
+                "probability to copy or insert body bytes from a second "
+                "serialized value");
+REDLINE_TUNABLE(kSerializerRoundTripInsertChance,
+                "generators.SerializerRoundTrip.insert_chance", 0.5, 0, 1,
+                "probability to insert spliced bytes rather than overwrite in "
+                "place");
+REDLINE_TUNABLE(kSerializerRoundTripMaxSpliceBytes,
+                "generators.SerializerRoundTrip.max_splice_bytes", 256, 1,
+                65536, "most body bytes taken from a second serialized value");
+REDLINE_TUNABLE(kSerializerRoundTripMaxBufferBytes,
+                "generators.SerializerRoundTrip.max_buffer_bytes", 4096, 4,
+                1048576, "largest byte length after inserting spliced bytes");
+REDLINE_TUNABLE(kSerializerRoundTripTruncateChance,
+                "generators.SerializerRoundTrip.truncate_chance", 0.15, 0, 1,
+                "probability to truncate the buffer before deserialization");
 
 // A new value for the serializer: a literal, or an object of a builtin type
 // that the serializer knows.
@@ -289,53 +308,179 @@ Expression* SerializableValue(GenContext& ctx, CodeGen& cg) {
   }
 }
 
-// Fuzzilli's ValueSerializerFuzzer (V8CommonProfile.swift:606-640).
-// d8.serializer.serialize() writes a value to an ArrayBuffer. The program
-// flips a bit or replaces a byte through a Uint8Array view, and then
-// deserializes the buffer. Both calls can throw, so they are guarded.
+// Based on Fuzzilli's `ValueSerializerFuzzer`
+// (`V8CommonProfile.swift:606-640`). `d8.serializer.serialize()` writes a
+// value to an `ArrayBuffer`. Modulo bounds, header skipping, splicing, and
+// truncation extend Fuzzilli's single fixed-offset edit.
 GEN(SerializerRoundTrip) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
   auto serializer = [&]() {
     return mk::Member(t, mk::Id(t, "d8"), "serializer");
   };
-  Expression* value = nullptr;
-  if (r.Chance(kSerializerRoundTripVariableChance())) {
-    value = cg.Variable();
-  }
-  if (value == nullptr) {
-    value = SerializableValue(ctx, cg);
-  }
+  auto pick_value = [&]() -> Expression* {
+    if (r.Chance(kSerializerRoundTripVariableChance())) {
+      if (Expression* visible = cg.Variable()) {
+        return visible;
+      }
+    }
+    return SerializableValue(ctx, cg);
+  };
+  auto length_of = [&](std::string_view name) {
+    return mk::Member(t, mk::Id(t, name), "length");
+  };
+  auto bounded_index = [&](std::string_view name, int start,
+                           int tail_minus) -> Expression* {
+    Expression* span =
+        tail_minus == 0
+            ? static_cast<Expression*>(length_of(name))
+            : mk::Binary(t, BinaryOp::kSub, length_of(name),
+                         mk::Num(t, static_cast<double>(tail_minus)));
+    Expression* offset = mk::Num(
+        t,
+        static_cast<double>(r.Range(0, kSerializerRoundTripMaxIndex.AsInt())));
+    Expression* mod = mk::Binary(t, BinaryOp::kMod, offset, span);
+    if (start == 0) {
+      return mod;
+    }
+    return mk::Binary(t, BinaryOp::kAdd, mk::Num(t, static_cast<double>(start)),
+                      mod);
+  };
+
+  // Pick both values first so the second value does not pick the new buffer.
+  Expression* value = pick_value();
+  const bool splice = r.Chance(kSerializerRoundTripSpliceChance());
+  Expression* donor_value = splice ? pick_value() : nullptr;
+
   PushAll(out, cg.DeclareGuarded(
                    mk::CallMethod(t, serializer(), "serialize", {value}),
                    JsType::kArrayBuffer, "buf"));
-  std::string_view buffer = LastDeclared(ctx);
-  // A missing buffer (serialize threw) gives an empty view.
-  Push(out, cg.Declare(mk::New(t, mk::Id(t, "Uint8Array"), {mk::Id(t, buffer)}),
-                       JsType::kTypedArray, "u8"));
-  std::string_view view = LastDeclared(ctx);
+  const std::string_view buffer = LastDeclared(ctx);
+  // A missing buffer gives an empty view. Use `let` so splice insert can swap
+  // in a new view.
+  const std::string_view view = ctx.builder.FreshName("u8");
+  Push(out, mk::Let(t, view,
+                    mk::New(t, mk::Id(t, "Uint8Array"), {mk::Id(t, buffer)})));
+  ctx.Declare(view, JsType::kTypedArray);
 
-  // V8CommonProfile.swift:621-633.
-  const int changes =
-      1 + r.SmallCount(kSerializerRoundTripMaxExtraChanges.AsInt());
-  for (int i = 0; i < changes; i++) {
-    const int max_index = r.Chance(kSerializerRoundTripSmallIndexChance())
-                              ? kSerializerRoundTripSmallIndexMax.AsInt()
-                              : kSerializerRoundTripMaxIndex.AsInt();
-    Expression* element =
-        mk::Index(t, mk::Id(t, view),
-                  mk::Num(t, static_cast<double>(r.Range(0, max_index))));
-    if (r.Chance(kSerializerRoundTripFlipChance())) {
-      Push(out,
-           cg.Stmt(mk::Assign(t, element,
-                              mk::Num(t, static_cast<double>(1 << r.Index(8))),
-                              AssignOp::kBitXorAssign)));
+  if (splice) {
+    PushAll(out, cg.DeclareGuarded(mk::CallMethod(t, serializer(), "serialize",
+                                                  {donor_value}),
+                                   JsType::kArrayBuffer, "buf"));
+    const std::string_view donor_buffer = LastDeclared(ctx);
+    const std::string_view donor_view = ctx.builder.FreshName("u8");
+    Push(out, mk::Const(t, donor_view,
+                        mk::New(t, mk::Id(t, "Uint8Array"),
+                                {mk::Id(t, donor_buffer)})));
+    ctx.Declare(donor_view, JsType::kTypedArray, true);
+
+    const std::string_view src = ctx.builder.FreshName("src");
+    const std::string_view pos = ctx.builder.FreshName("pos");
+    const int splice_end =
+        kSerializerHeaderBytes + kSerializerRoundTripMaxSpliceBytes.AsInt();
+    Statements splice_body;
+    Push(&splice_body,
+         mk::Const(
+             t, src,
+             mk::CallMethod(t, mk::Id(t, donor_view), "subarray",
+                            {mk::Num(t, kSerializerHeaderBytes),
+                             mk::Num(t, static_cast<double>(splice_end))})));
+    if (r.Chance(kSerializerRoundTripInsertChance())) {
+      const std::string_view merged = ctx.builder.FreshName("out");
+      Expression* total_len =
+          mk::Binary(t, BinaryOp::kAdd, length_of(view), length_of(src));
+      Statements insert_body;
+      Push(&insert_body, mk::Const(t, pos,
+                                   bounded_index(view, kSerializerHeaderBytes,
+                                                 kSerializerHeaderBytes - 1)));
+      Push(&insert_body,
+           mk::Const(t, merged,
+                     mk::New(t, mk::Id(t, "Uint8Array"),
+                             {mk::Binary(t, BinaryOp::kAdd, length_of(view),
+                                         length_of(src))})));
+      Push(&insert_body, cg.Stmt(mk::CallMethod(
+                             t, mk::Id(t, merged), "set",
+                             {mk::CallMethod(t, mk::Id(t, view), "subarray",
+                                             {mk::Num(t, 0), mk::Id(t, pos)}),
+                              mk::Num(t, 0)})));
+      Push(&insert_body,
+           cg.Stmt(mk::CallMethod(t, mk::Id(t, merged), "set",
+                                  {mk::Id(t, src), mk::Id(t, pos)})));
+      Push(&insert_body,
+           cg.Stmt(mk::CallMethod(t, mk::Id(t, merged), "set",
+                                  {mk::CallMethod(t, mk::Id(t, view),
+                                                  "subarray", {mk::Id(t, pos)}),
+                                   mk::Binary(t, BinaryOp::kAdd, mk::Id(t, pos),
+                                              length_of(src))})));
+      Push(&insert_body,
+           cg.Stmt(mk::Assign(t, mk::Id(t, buffer),
+                              mk::Member(t, mk::Id(t, merged), "buffer"))));
+      Push(&insert_body,
+           cg.Stmt(mk::Assign(t, mk::Id(t, view), mk::Id(t, merged))));
+      Expression* fits = mk::Binary(
+          t, BinaryOp::kLessThanEq, total_len,
+          mk::Num(t, static_cast<double>(
+                         kSerializerRoundTripMaxBufferBytes.AsInt())));
+      Push(&splice_body, mk::If(t, fits, mk::Block(t, std::move(insert_body))));
     } else {
-      Push(out,
-           cg.Stmt(mk::Assign(t, element,
-                              mk::Num(t, static_cast<double>(r.Index(256))))));
+      Push(&splice_body, mk::Const(t, pos,
+                                   bounded_index(view, kSerializerHeaderBytes,
+                                                 kSerializerHeaderBytes)));
+      // `TypedArray.prototype.subarray` clamps the end to `src.length`.
+      Expression* avail =
+          mk::Binary(t, BinaryOp::kSub, length_of(view), mk::Id(t, pos));
+      Push(&splice_body,
+           cg.Stmt(mk::CallMethod(t, mk::Id(t, view), "set",
+                                  {mk::CallMethod(t, mk::Id(t, src), "subarray",
+                                                  {mk::Num(t, 0), avail}),
+                                   mk::Id(t, pos)})));
     }
+    Expression* both_have_body =
+        mk::Logical(t, LogicalOp::kAnd,
+                    mk::Binary(t, BinaryOp::kGreaterThan, length_of(view),
+                               mk::Num(t, kSerializerHeaderBytes)),
+                    mk::Binary(t, BinaryOp::kGreaterThan, length_of(donor_view),
+                               mk::Num(t, kSerializerHeaderBytes)));
+    Push(out, mk::If(t, both_have_body, mk::Block(t, std::move(splice_body))));
+  } else {
+    const int start = r.Chance(kSerializerRoundTripHeaderChance())
+                          ? 0
+                          : kSerializerHeaderBytes;
+    const int changes =
+        1 + r.SmallCount(kSerializerRoundTripMaxExtraChanges.AsInt());
+    Statements edits;
+    for (int i = 0; i < changes; i++) {
+      Expression* element =
+          mk::Index(t, mk::Id(t, view), bounded_index(view, start, start));
+      if (r.Chance(kSerializerRoundTripFlipChance())) {
+        Push(&edits,
+             cg.Stmt(mk::Assign(
+                 t, element, mk::Num(t, static_cast<double>(1 << r.Index(8))),
+                 AssignOp::kBitXorAssign)));
+      } else {
+        Push(&edits,
+             cg.Stmt(mk::Assign(
+                 t, element, mk::Num(t, static_cast<double>(r.Index(256))))));
+      }
+    }
+    Expression* has_room =
+        mk::Binary(t, BinaryOp::kGreaterThan, length_of(view),
+                   mk::Num(t, static_cast<double>(start)));
+    Push(out, mk::If(t, has_room, mk::Block(t, std::move(edits))));
   }
+
+  if (r.Chance(kSerializerRoundTripTruncateChance())) {
+    Expression* non_empty =
+        mk::Binary(t, BinaryOp::kGreaterThan, length_of(view), mk::Num(t, 0));
+    Expression* sliced =
+        mk::CallMethod(t, mk::Member(t, mk::Id(t, view), "buffer"), "slice",
+                       {mk::Num(t, 0), bounded_index(view, 0, 0)});
+    Push(out,
+         mk::If(t, non_empty,
+                mk::Block(
+                    t, {cg.Stmt(mk::Assign(t, mk::Id(t, buffer), sliced))})));
+  }
+
   PushAll(out, cg.DeclareGuarded(mk::CallMethod(t, serializer(), "deserialize",
                                                 {mk::Id(t, buffer)}),
                                  JsType::kUnknown, "v"));
@@ -1235,7 +1380,7 @@ std::vector<ShapesGenerator> TemplateGenerators() {
        "fast path and under %SetForceSlowPath(true)",
        0.4, kRecursive, GenRegExpPaths},
       {"SerializerRoundTrip",
-       "d8.serializer.serialize(v), change one byte, "
+       "d8.serializer.serialize(v), edit or splice payload bytes, "
        "d8.serializer.deserialize(buf)",
        0.4, kNoRequirement, GenSerializerRoundTrip},
       {"FastApiCall",

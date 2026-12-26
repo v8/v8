@@ -5494,6 +5494,73 @@ void CheckEs2025Closures(Checker* checker) {
       "this.constructor",
       cdecl_ok, cdecl_ok ? "" : (ok ? "missing constructor idiom" : err));
 
+  auto serial = sample("SerializerRoundTrip", 120, 10900, &ok, &err);
+  const bool all_let_view =
+      !serial.empty() &&
+      std::all_of(serial.begin(), serial.end(), [](const std::string& src) {
+        return src.find("let u80 = new Uint8Array(buf0);") != std::string::npos;
+      });
+  const bool has_body = any_has(serial, "% (u80.length - 2)]");
+  const bool has_header = any_has(serial, "% u80.length]");
+  const bool has_overwrite =
+      any_has(serial, "u80.set(src0.subarray(0, u80.length - pos0), pos0)");
+  const bool has_insert =
+      any_has(serial, "u80.length + src0.length <= 4096") &&
+      any_has(serial, "new Uint8Array(u80.length + src0.length)") &&
+      any_has(serial, "buf0 = out0.buffer;") && any_has(serial, "u80 = out0;");
+  const bool has_truncate = any_has(serial, ".buffer.slice(0,");
+  std::string serial_err = err;
+  if (ok) {
+    if (!all_let_view)
+      serial_err = "missing mutable let u80 declaration";
+    else if (!has_body)
+      serial_err = "missing body-bounded edit";
+    else if (!has_header)
+      serial_err = "missing header-inclusive edit";
+    else if (!has_overwrite)
+      serial_err = "missing splice overwrite";
+    else if (!has_insert)
+      serial_err = "missing splice insert";
+    else if (!has_truncate)
+      serial_err = "missing buffer truncation";
+    else
+      serial_err.clear();
+  }
+  checker->Check(
+      "SerializerRoundTrip: emits bounded edits, header edits, splices and "
+      "truncation",
+      ok && all_let_view && has_body && has_header && has_overwrite &&
+          has_insert && has_truncate,
+      serial_err);
+
+  std::string st_err;
+  const bool set_splice = TunableRegistry::Instance().Set(
+      "generators.SerializerRoundTrip.splice_chance", 1.0, &st_err);
+  bool view_mutability_ok = false;
+  if (set_splice) {
+    if (Generator* sg = generators->Find("SerializerRoundTrip")) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random srng(kSeed + 10900);
+      Builder sb(tree.get(), &srng, &env);
+      GenContext sctx(sb, *generators, env);
+      sctx.max_depth = 0;
+      sctx.out = &tree->root()->body;
+      if (sg->Generate(sctx, sctx.out)) {
+        const Variable* primary = sctx.FindVisible("u80");
+        const Variable* donor = sctx.FindVisible("u81");
+        view_mutability_ok = primary != nullptr && !primary->is_constant &&
+                             donor != nullptr && donor->is_constant;
+      }
+    }
+  }
+  TunableRegistry::Instance().Reset();
+  checker->Check(
+      "SerializerRoundTrip: declares primary view mutable and donor view const",
+      view_mutability_ok,
+      view_mutability_ok ? ""
+                         : (st_err.empty() ? "bad is_constant flag" : st_err));
+
   auto shared = sample("SharedCallee", 200, 10100, &ok, &err);
   const bool shared_ok =
       ok && any_has(shared, "const vs") && any_has(shared, "switch (k") &&
