@@ -5825,6 +5825,60 @@ void CheckEs2025Closures(Checker* checker) {
           : (!oview_ok ? (ok ? "missing OptimizedViewOps feature" : err)
                        : "emitted % intrinsic when ctx.natives is false"));
 
+  {
+    TunableRegistry& treg = TunableRegistry::Instance();
+    treg.Set("generators.GeneratorIterate.async_chance", 1.0, &err);
+    treg.Set("generators.GeneratorIterate.delegate_chance", 1.0, &err);
+    auto gi_del = sample("GeneratorIterate", 80, 10980, &ok, &err);
+    treg.Reset();
+    const bool gi_del_ok = ok && any_has(gi_del, "yield* ") &&
+                           any_has(gi_del, "Symbol.iterator") &&
+                           any_has(gi_del, "throw(");
+    checker->Check(
+        "GeneratorIterate: delegate_chance emits yield* sync iterables",
+        gi_del_ok,
+        gi_del_ok ? "" : (ok ? "missing yield* sync iterable" : err));
+
+    auto cpc = sample("CollectionProtoContext", 240, 11020, &ok, &err);
+    const bool cpc_ok =
+        ok && any_has(cpc, "Array.prototype[") &&
+        any_has(cpc, "Object.defineProperty(Array.prototype") &&
+        any_has(cpc, "delete Array.prototype[") && any_has(cpc, ".unshift(") &&
+        any_has(cpc, ".shift()") && any_has(cpc, ".splice(0, 1, 9)") &&
+        !any_has(cpc, ".shift(0") && !any_has(cpc, ".splice()") &&
+        any_has(cpc, ".getOrInsert(") && any_has(cpc, ".intersection(") &&
+        any_has(cpc, "new Promise(") && any_has(cpc, "%OptimizeOsr()") &&
+        any_has(cpc, "queueMicrotask(") &&
+        any_has(cpc, "createInterceptorObject(");
+    bool cpc_nonative_ok = true;
+    if (Generator* g = generators->Find("CollectionProtoContext")) {
+      for (uint64_t i = 0; i < 40; ++i) {
+        auto tree = std::make_unique<fast::Tree>();
+        tree->set_root(tree->New<fast::Program>());
+        Random rng(kSeed + 11080 + i);
+        Builder b(tree.get(), &rng, &env);
+        GenContext ctx(b, *generators, env);
+        ctx.max_depth = 0;
+        ctx.natives = false;
+        ctx.out = &tree->root()->body;
+        if (g->Generate(ctx, ctx.out)) {
+          if (fast::Print(tree->root()).find('%') != std::string::npos) {
+            cpc_nonative_ok = false;
+          }
+        }
+      }
+    }
+    checker->Check(
+        "CollectionProtoContext: emits holey unshift, Map SetLike, large "
+        "collections, Promise OSR, queueMicrotask, interceptors, and respects "
+        "ctx.natives",
+        cpc_ok && cpc_nonative_ok,
+        (cpc_ok && cpc_nonative_ok)
+            ? ""
+            : (!cpc_ok ? (ok ? "missing CollectionProtoContext feature" : err)
+                       : "emitted % intrinsic when ctx.natives is false"));
+  }
+
   bool srepr_reuse_ok = false;
   bool srepr_nonative_ok = true;
   if (Generator* g = generators->Find("StringReprOps")) {

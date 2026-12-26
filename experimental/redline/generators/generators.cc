@@ -5295,6 +5295,10 @@ REDLINE_TUNABLE(kGeneratorIterateAsyncChance,
 REDLINE_TUNABLE(kGeneratorIterateAwaitChance,
                 "generators.GeneratorIterate.await_chance", 0.5, 0, 1,
                 "probability of an extra await inside an async generator");
+REDLINE_TUNABLE(kGeneratorIterateDelegateChance,
+                "generators.GeneratorIterate.delegate_chance", 0.25, 0, 1,
+                "probability of a yield* sync iterable inside an async "
+                "generator");
 
 GEN(GeneratorIterate) {
   Random& r = ctx.rng();
@@ -5333,6 +5337,62 @@ GEN(GeneratorIterate) {
     body.insert(
         body.begin() + static_cast<std::ptrdiff_t>(r.Index(body.size() + 1)),
         awaited.begin(), awaited.end());
+  }
+  const double delegate_chance = kGeneratorIterateDelegateChance();
+  if (is_async && delegate_chance > 0 && r.Chance(delegate_chance)) {
+    Expression* sync_iterable = nullptr;
+    if (r.Coin()) {
+      sync_iterable =
+          mk::Array(t, {mk::Num(t, 1), mk::Num(t, 2), mk::Num(t, 3)});
+    } else {
+      // Custom sync iterable with next, return, and optional throw methods so
+      // `it.throw()` and `it.return()` exercise async-from-sync delegation.
+      std::string_view cnt = ctx.builder.FreshName("n");
+      std::string_view err_p = ctx.builder.FreshName("e");
+      Statements next_body = {
+          mk::Return(
+              t, mk::Cond(
+                     t,
+                     mk::Binary(t, BinaryOp::kGreaterThan,
+                                mk::Update(t, UpdateOp::kDecrement, false,
+                                           mk::Id(t, cnt)),
+                                mk::Num(t, 0)),
+                     mk::Object(t, {mk::Prop(t, "value", mk::Id(t, cnt)),
+                                    mk::Prop(t, "done", mk::Bool(t, false))}),
+                     mk::Object(t, {mk::Prop(t, "done", mk::Bool(t, true))}))),
+      };
+      std::vector<Node*> iter_methods = {
+          mk::Method(t, "next", mk::Function(t, "", {}, std::move(next_body))),
+          mk::Method(
+              t, "return",
+              mk::Function(
+                  t, "", {},
+                  {mk::Return(
+                      t, mk::Object(
+                             t, {mk::Prop(t, "done", mk::Bool(t, true))}))})),
+      };
+      if (r.Coin()) {
+        iter_methods.push_back(mk::Method(
+            t, "throw",
+            mk::Function(
+                t, "", {err_p},
+                {mk::Return(
+                    t, mk::Object(
+                           t, {mk::Prop(t, "value", mk::Id(t, err_p)),
+                               mk::Prop(t, "done", mk::Bool(t, false))}))})));
+      }
+      FunctionExpression* sym_iter =
+          mk::Function(t, "", {},
+                       {mk::Let(t, cnt, mk::Num(t, 2)),
+                        mk::Return(t, mk::Object(t, std::move(iter_methods)))});
+      Property* prop = mk::Prop(
+          t, mk::Member(t, mk::Id(t, "Symbol"), "iterator"), sym_iter, true);
+      prop->method = true;
+      sync_iterable = mk::Object(t, {prop});
+    }
+    Statement* del_stmt =
+        inner.Stmt(mk::Yield(t, sync_iterable, /*delegate=*/true));
+    body.insert(body.begin(), del_stmt);
   }
   FunctionDeclaration* fn =
       mk::FunctionDecl(t, name, {}, std::move(body), is_async, true);

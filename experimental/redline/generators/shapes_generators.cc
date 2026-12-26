@@ -7349,6 +7349,357 @@ GEN(AsyncControlFlow) {
   return true;
 }
 
+// --- CollectionProtoContext -------------------------------------------------
+
+REDLINE_TUNABLE(kCollectionProtoContextLargeCount,
+                "generators.CollectionProtoContext.large_count", 140, 129, 512,
+                "element count for large collection loops");
+REDLINE_TUNABLE(kCollectionProtoContextPromiseOsrIters,
+                "generators.CollectionProtoContext.promise_osr_iters", 32, 4,
+                512, "loop iterations inside the Promise executor");
+REDLINE_TUNABLE(kCollectionProtoContextMicrotaskChance,
+                "generators.CollectionProtoContext.microtask_chance", 0.5, 0, 1,
+                "probability to schedule a bounded queueMicrotask callback");
+
+// Exercises holey arrays with `Array.prototype` elements during `unshift` and
+// `splice`, non-empty `Map` arguments to `Set` methods, large collections with
+// `Promise` OSR and `queueMicrotask`, and interceptor objects in builtins.
+GEN(CollectionProtoContext) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto push_all = [&](const Statements& stmts) {
+    out->insert(out->end(), stmts.begin(), stmts.end());
+  };
+  auto emit_guarded = [&](Expression* expr, JsType type,
+                          std::string_view prefix) -> std::string_view {
+    push_all(cg.DeclareGuarded(expr, type, prefix));
+    return ctx.visible.front().name;
+  };
+  auto emit_try = [&](Expression* expr) {
+    Push(out, mk::Try(t, {cg.Stmt(expr)}, ctx.builder.FreshName("e"), {}));
+  };
+
+  switch (r.Index(4)) {
+    case 0: {
+      // Holey array with an indexed element or accessor installed on
+      // `Array.prototype` at a hole index and restored in `finally`.
+      const double proto_idx = static_cast<double>(r.Pick({1, 2}));
+      Expression* proto_val = nullptr;
+      switch (r.Index(4)) {
+        case 0:
+          proto_val = mk::BigInt(t, "1");
+          break;
+        case 1:
+          proto_val = mk::Num(t, 1.5);
+          break;
+        case 2:
+          proto_val = mk::Undefined(t);
+          break;
+        default:
+          proto_val = mk::Object(t, {mk::Prop(t, "a", mk::Num(t, 1))});
+          break;
+      }
+      Expression* arr_proto = mk::Member(t, mk::Id(t, "Array"), "prototype");
+      const std::string_view arr = ctx.builder.FreshName("ha");
+      Statements work;
+      if (r.Coin()) {
+        Expression* desc = mk::Object(
+            t, {mk::Prop(t, "configurable", mk::Bool(t, true)),
+                mk::Method(t, "get",
+                           mk::Function(t, "", {}, {mk::Return(t, proto_val)})),
+                mk::Method(
+                    t, "set",
+                    mk::Function(t, "", {ctx.builder.FreshName("v")}, {}))});
+        work.push_back(
+            cg.Stmt(mk::CallMethod(t, mk::Id(t, "Object"), "defineProperty",
+                                   {arr_proto, mk::Num(t, proto_idx), desc})));
+      } else {
+        work.push_back(cg.Stmt(mk::Assign(
+            t, mk::Index(t, arr_proto, mk::Num(t, proto_idx)), proto_val)));
+      }
+      Expression* init_elem = nullptr;
+      switch (r.Index(3)) {
+        case 0:
+          init_elem = mk::Num(t, 1);
+          break;
+        case 1:
+          init_elem = mk::Num(t, 1.5);
+          break;
+        default:
+          init_elem = mk::Str(t, "a");
+          break;
+      }
+      work.push_back(mk::Const(t, arr, mk::Array(t, {init_elem})));
+      work.push_back(cg.Stmt(mk::Assign(
+          t, mk::Member(t, mk::Id(t, arr), "length"), mk::Num(t, 4))));
+      work.push_back(cg.Stmt(mk::CallMethod(
+          t, mk::Id(t, arr), "unshift",
+          {r.Coin() ? static_cast<Expression*>(mk::Num(t, 2.5))
+                    : static_cast<Expression*>(mk::BigInt(t, "2")),
+           mk::Num(t, 3)})));
+      const bool use_shift = r.Coin();
+      std::vector<Expression*> tail_args;
+      if (!use_shift) {
+        tail_args = {mk::Num(t, 0), mk::Num(t, 1), mk::Num(t, 9)};
+      }
+      work.push_back(cg.Stmt(mk::CallMethod(t, mk::Id(t, arr),
+                                            use_shift ? "shift" : "splice",
+                                            std::move(tail_args))));
+      Statements fin = {mk::Try(
+          t,
+          {cg.Stmt(mk::Unary(
+              t, UnaryOp::kDelete,
+              mk::Index(t, mk::Member(t, mk::Id(t, "Array"), "prototype"),
+                        mk::Num(t, proto_idx))))},
+          ctx.builder.FreshName("e"), {})};
+      Push(out,
+           mk::Try(t, std::move(work), ctx.builder.FreshName("e"), {}, &fin));
+      break;
+    }
+    case 1: {
+      // Non-empty `Map` or custom set-like object with varied relative sizes
+      // passed into ES2025 `Set` methods.
+      const bool larger_set = r.Coin();
+      std::vector<Expression*> set_elems = {mk::Num(t, 1), mk::Num(t, 2),
+                                            mk::Str(t, "a")};
+      if (larger_set) {
+        set_elems.push_back(mk::Num(t, 3));
+        set_elems.push_back(mk::Num(t, 4));
+        set_elems.push_back(mk::Num(t, 5));
+        set_elems.push_back(mk::Str(t, "b"));
+      }
+      const std::string_view s = emit_guarded(
+          mk::New(t, mk::Id(t, "Set"), {mk::Array(t, std::move(set_elems))}),
+          JsType::kSet, "st");
+      std::string_view other;
+      if (r.Index(3) == 0) {
+        // Custom set-like record with `size`, `has`, and `keys`.
+        const std::string_view kp = ctx.builder.FreshName("k");
+        Expression* set_like = mk::Object(
+            t,
+            {mk::Prop(t, "size", mk::Num(t, larger_set ? 3 : 6)),
+             mk::Method(
+                 t, "has",
+                 mk::Function(t, "", {kp},
+                              {mk::Return(t, mk::Binary(t, BinaryOp::kStrictEq,
+                                                        mk::Id(t, kp),
+                                                        mk::Num(t, 2)))})),
+             mk::Method(
+                 t, "keys",
+                 mk::Function(
+                     t, "", {},
+                     {mk::Return(t,
+                                 mk::CallMethod(
+                                     t,
+                                     mk::Array(t, {mk::Num(t, 1), mk::Num(t, 2),
+                                                   mk::Str(t, "a")}),
+                                     "values", {}))}))});
+        other = emit_guarded(set_like, JsType::kObject, "sl");
+      } else {
+        std::vector<Expression*> map_pairs = {
+            mk::Array(t, {mk::Num(t, 1), mk::Str(t, "x")}),
+            mk::Array(t, {mk::Str(t, "a"), mk::Num(t, 4)}),
+        };
+        if (!larger_set) {
+          map_pairs.push_back(mk::Array(t, {mk::Num(t, 6), mk::Num(t, 60)}));
+          map_pairs.push_back(mk::Array(t, {mk::Num(t, 7), mk::Num(t, 70)}));
+          map_pairs.push_back(mk::Array(t, {mk::Num(t, 8), mk::Num(t, 80)}));
+        }
+        other = emit_guarded(
+            mk::New(t, mk::Id(t, "Map"), {mk::Array(t, std::move(map_pairs))}),
+            JsType::kMap, "mp");
+        emit_try(mk::CallMethod(t, mk::Id(t, other), "set",
+                                {mk::Num(t, 2), mk::Num(t, 20)}));
+        emit_try(mk::CallMethod(t, mk::Id(t, other), "getOrInsert",
+                                {mk::Num(t, 5), mk::Num(t, 50)}));
+        if (r.Coin()) {
+          std::string_view kp = ctx.builder.FreshName("k");
+          Statements has_body;
+          if (r.Coin()) {
+            has_body.push_back(cg.Stmt(mk::CallMethod(
+                t, mk::Id(t, other), "delete", {mk::Id(t, kp)})));
+          }
+          has_body.push_back(mk::Return(
+              t, mk::CallMethod(
+                     t,
+                     mk::Member(t, mk::Member(t, mk::Id(t, "Map"), "prototype"),
+                                "has"),
+                     "call", {mk::Id(t, other), mk::Id(t, kp)})));
+          emit_try(mk::Assign(t, mk::Member(t, mk::Id(t, other), "has"),
+                              mk::Function(t, "", {kp}, std::move(has_body))));
+        }
+      }
+      const std::string_view op =
+          r.Pick({"intersection", "union", "difference", "symmetricDifference",
+                  "isSubsetOf", "isSupersetOf", "isDisjointFrom"});
+      emit_guarded(mk::CallMethod(t, mk::Id(t, s), op, {mk::Id(t, other)}),
+                   JsType::kUnknown, "sr");
+      break;
+    }
+    case 2: {
+      // Large collection (`>= 129` entries), `Promise` executor with
+      // `%OptimizeOsr()`, and optional bounded `queueMicrotask`.
+      const int n = kCollectionProtoContextLargeCount.AsInt();
+      const std::string_view idx = ctx.builder.FreshName("i");
+      const int kind = static_cast<int>(r.Index(3));
+      if (kind == 0) {
+        const std::string_view arr =
+            emit_guarded(mk::Array(t, {}), JsType::kArray, "la");
+        Statement* fill = mk::CountedLoop(
+            t, idx, mk::Num(t, static_cast<double>(n)),
+            mk::Block(t, {cg.Stmt(mk::CallMethod(t, mk::Id(t, arr), "push",
+                                                 {mk::Id(t, idx)}))}));
+        Push(out, mk::Try(t, {fill}, ctx.builder.FreshName("e"), {}));
+        std::string_view vp = ctx.builder.FreshName("v");
+        emit_guarded(
+            mk::CallMethod(
+                t, mk::Id(t, arr), r.Coin() ? "map" : "filter",
+                {mk::ArrowExpr(t, {vp},
+                               mk::Binary(t, BinaryOp::kAdd, mk::Id(t, vp),
+                                          mk::Num(t, 1)))}),
+            JsType::kArray, "lr");
+      } else if (kind == 1) {
+        const std::string_view mp =
+            emit_guarded(mk::New(t, mk::Id(t, "Map"), {}), JsType::kMap, "lm");
+        Statement* fill = mk::CountedLoop(
+            t, idx, mk::Num(t, static_cast<double>(n)),
+            mk::Block(t, {cg.Stmt(mk::CallMethod(
+                             t, mk::Id(t, mp), "set",
+                             {mk::Id(t, idx), mk::Id(t, idx)}))}));
+        Push(out, mk::Try(t, {fill}, ctx.builder.FreshName("e"), {}));
+        emit_guarded(
+            mk::CallMethod(
+                t,
+                mk::New(t, mk::Id(t, "Set"),
+                        {mk::Array(t, {mk::Num(t, 1), mk::Num(t, 100)})}),
+                "intersection", {mk::Id(t, mp)}),
+            JsType::kSet, "ls");
+      } else {
+        const std::string_view st =
+            emit_guarded(mk::New(t, mk::Id(t, "Set"), {}), JsType::kSet, "ls");
+        Statement* fill = mk::CountedLoop(
+            t, idx, mk::Num(t, static_cast<double>(n)),
+            mk::Block(t, {cg.Stmt(mk::CallMethod(t, mk::Id(t, st), "add",
+                                                 {mk::Id(t, idx)}))}));
+        Push(out, mk::Try(t, {fill}, ctx.builder.FreshName("e"), {}));
+        emit_try(mk::CallMethod(
+            t, mk::Id(t, st), "forEach",
+            {mk::ArrowExpr(t, {ctx.builder.FreshName("v")}, mk::Num(t, 0))}));
+      }
+
+      const std::string_view res_p = ctx.builder.FreshName("res");
+      const std::string_view acc = ctx.builder.FreshName("acc");
+      const std::string_view pi = ctx.builder.FreshName("j");
+      const int iters = kCollectionProtoContextPromiseOsrIters.AsInt();
+      Statements loop_body;
+      if (ctx.natives) {
+        loop_body.push_back(
+            mk::If(t,
+                   mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, pi),
+                              mk::Num(t, static_cast<double>(iters / 2))),
+                   mk::Block(t, {cg.Stmt(mk::Native(t, "OptimizeOsr", {}))})));
+      }
+      loop_body.push_back(cg.Stmt(mk::Assign(
+          t, mk::Id(t, acc),
+          mk::Binary(t, BinaryOp::kAdd, mk::Id(t, acc), mk::Id(t, pi)))));
+      Statements exec_body = {
+          mk::Let(t, acc, mk::Num(t, 0)),
+          mk::CountedLoop(t, pi, mk::Num(t, static_cast<double>(iters)),
+                          mk::Block(t, std::move(loop_body))),
+          cg.Stmt(mk::Call(t, mk::Id(t, res_p), {mk::Id(t, acc)})),
+      };
+      Expression* pr =
+          mk::CallMethod(t,
+                         mk::New(t, mk::Id(t, "Promise"),
+                                 {mk::Arrow(t, {res_p}, std::move(exec_body))}),
+                         "catch", {mk::Arrow(t, {}, {})});
+      emit_guarded(pr, JsType::kPromise, "pr");
+
+      if (r.Chance(kCollectionProtoContextMicrotaskChance())) {
+        Expression* qm_guard = mk::Binary(
+            t, BinaryOp::kStrictEq,
+            mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, "queueMicrotask")),
+            mk::Str(t, "function"));
+        std::string_view qv = ctx.builder.FreshName("qv");
+        Push(out,
+             mk::If(
+                 t, qm_guard,
+                 mk::Block(
+                     t, {mk::Try(
+                            t,
+                            {cg.Stmt(mk::Call(
+                                t, mk::Id(t, "queueMicrotask"),
+                                {mk::Arrow(t, {},
+                                           {mk::Let(t, qv, mk::Num(t, 1))})}))},
+                            ctx.builder.FreshName("e"), {})})));
+      }
+      break;
+    }
+    default: {
+      // Interceptor object passed into string, object, and array builtins.
+      auto is_object = [&](Expression* expr, Expression* copy) {
+        return mk::Logical(
+            t, LogicalOp::kAnd,
+            mk::Binary(t, BinaryOp::kStrictEq,
+                       mk::Unary(t, UnaryOp::kTypeof, expr),
+                       mk::Str(t, "object")),
+            mk::Binary(t, BinaryOp::kStrictNotEq, copy, mk::Null(t)));
+      };
+      auto d8_test = [&]() { return mk::Member(t, mk::Id(t, "d8"), "test"); };
+      Expression* guard = mk::Logical(
+          t, LogicalOp::kAnd,
+          mk::Logical(t, LogicalOp::kAnd,
+                      is_object(mk::Id(t, "d8"), mk::Id(t, "d8")),
+                      is_object(d8_test(), d8_test())),
+          mk::Binary(
+              t, BinaryOp::kStrictEq,
+              mk::Unary(t, UnaryOp::kTypeof,
+                        mk::Member(t, d8_test(), "createInterceptorObject")),
+              mk::Str(t, "function")));
+
+      std::string_view kp = ctx.builder.FreshName("k");
+      FunctionExpression* cb = mk::Function(
+          t, "", {kp},
+          {mk::Return(t, r.Coin() ? static_cast<Expression*>(mk::Str(t, "x"))
+                                  : static_cast<Expression*>(mk::Id(t, kp)))});
+      const std::string_view io = ctx.builder.FreshName("io");
+      Statements blk;
+      blk.push_back(mk::Const(
+          t, io,
+          mk::CallMethod(t, d8_test(), "createInterceptorObject", {cb})));
+      blk.push_back(
+          mk::Try(t,
+                  {cg.Stmt(mk::CallMethod(t, mk::Id(t, "Object"),
+                                          r.Pick({"keys", "entries", "values"}),
+                                          {mk::Id(t, io)}))},
+                  ctx.builder.FreshName("e"), {}));
+      blk.push_back(
+          mk::Try(t,
+                  {cg.Stmt(mk::CallMethod(t, mk::Id(t, "Object"), "assign",
+                                          {mk::Object(t, {}), mk::Id(t, io)}))},
+                  ctx.builder.FreshName("e"), {}));
+      blk.push_back(
+          mk::Try(t,
+                  {cg.Stmt(mk::CallMethod(t, mk::Str(t, "abc"), "replace",
+                                          {mk::Str(t, "a"), mk::Id(t, io)}))},
+                  ctx.builder.FreshName("e"), {}));
+      blk.push_back(
+          mk::Try(t,
+                  {cg.Stmt(mk::CallMethod(t, mk::Id(t, "JSON"), "stringify",
+                                          {mk::Id(t, io)}))},
+                  ctx.builder.FreshName("e"), {}));
+      blk.push_back(
+          mk::Try(t,
+                  {cg.Stmt(mk::CallMethod(t, mk::Array(t, {mk::Num(t, 1)}),
+                                          "concat", {mk::Id(t, io)}))},
+                  ctx.builder.FreshName("e"), {}));
+      Push(out, mk::If(t, guard, mk::Block(t, std::move(blk))));
+      break;
+    }
+  }
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -7490,6 +7841,11 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        "named async function or generator with loops, branches or guarded "
        "blocks and suspension points",
        1, kRecursive, GenAsyncControlFlow},
+      {"CollectionProtoContext",
+       "holey Array.prototype unshift, non-empty Map in Set methods, large "
+       "collections with Promise OSR and queueMicrotask, and interceptor "
+       "builtins",
+       1, kNoRequirement, GenCollectionProtoContext},
   };
 }
 
