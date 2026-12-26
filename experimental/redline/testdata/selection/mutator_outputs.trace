@@ -1,8 +1,8 @@
-CodeGen	0	69d158f89b852be8	inserted ArrowDecl+PromiseThen	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CodeGen	1	0fea25c52a808e5e	inserted EvalCode	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CodeGen	2	1cd0fe67103cffff	inserted Update+CountedLoop+ArrowStore	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CodeGen	3	fe016149cd568e3a	inserted ProxyDecl	let n = 42; let s = "text"; let a = [1, 2, 3]; let proxy0 = new Proxy(
-CodeGen	4	bb31b349acd435ff	inserted JitTricky	function f0(i0) {   const o0 = new f();   let v0 = f(i0, f);   if (i0
+CodeGen	0	7d0c24d8047c286f	inserted ArrowDecl+PromiseOps	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CodeGen	1	d0d6dc7452cbf423	inserted RealmEval	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CodeGen	2	6d46e8616e02cf0f	inserted Assignment+Deopt+WrapperChain	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CodeGen	3	a80c6474e26a39c3	inserted ShapeChange	let n = 42; let s = "text"; let a = [1, 2, 3]; const o0 = {}; o0.p0 =
+CodeGen	4	27b66e8ca9600a24	inserted HotLoop	for (let i0 = 0; i0 < 100; i0++) {   try {     f(i0, i0);   } catch (e
 Explore	0	1fac2a2704797857	probing t v r c a p	let n = 42; let s = "text"; let a = [1, 2, 3]; try {   __redline_explo
 Explore	1	3b8e5651191df157	probing o p n r v c	let n = 42; try {   __redline_explore("e32656", n, [f, 42], 2, 2352476
 Explore	2	d9da38cf68cd7256	probing p t o q	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -18,11 +18,11 @@ Fixup	1	3c1110bad16d326d		noop
 Fixup	2	3c1110bad16d326d		noop
 Fixup	3	3c1110bad16d326d		noop
 Fixup	4	3c1110bad16d326d		noop
-Prefix	0	b3a6651e2b37f9d7	inserted BooleanDecl+ResizableBufferDecl+DisposableDecl+ArrowDecl+ArrowDecl+SpecialValueDecl+TemplateDecl+BooleanDecl+TypedArrayDecl+IterableDecl+TemplateDecl+ResizableBufferDecl	let b0 = false; let rab0 = new ArrayBuffer(264, {maxByteLength: 274});
+Prefix	0	33c6f7dc3a6c19d8	inserted BooleanDecl+ResizableBufferDecl+DisposableDecl+ArrowDecl+IntegerDecl+ObjectDecl+IterableDecl+FloatDecl+IntegerDecl+ResizableBufferDecl+ResizableBufferDecl+IterableDecl	let b0 = false; let rab0 = new ArrayBuffer(264, {maxByteLength: 274});
 Prefix	1	cf9402eef26bf325	inserted IntegerDecl+TemplateDecl+IntegerDecl+BooleanDecl+FloatDecl+TemplateDecl+TypedArrayDecl+ArrayDecl+TemplateDecl+StringDecl	let v0 = 24096; let s0 = `, ${null}foo${9223372036854775807n}foo${null
-Prefix	2	4a9e701034bb0468	inserted ArrowDecl+ArrowDecl+ConstructorFunctionDecl+FloatDecl+BuiltinInstanceDecl+BuiltinInstanceDecl+FloatDecl+ArrayDecl+BigIntDecl+StringDecl	const f0 = function(a0, a1, a2) {   a1.c = a2;   let ta0 = new Uint32A
-Prefix	3	8a144c08c6dafff0	inserted BigIntDecl+ObjectDecl+ObjectDecl+FloatDecl+BigIntDecl+SymbolDecl+ArrayDecl+SpecialValueDecl+ConstructorFunctionDecl+BuiltinInstanceDecl+TemplateDecl+ArrowDecl	let n0 = -701096n; let obj0 = {}; var obj1 = {}; const v0 = 127; let n
-Prefix	4	1d0c05afba5330de	inserted ObjectDecl+ArrayDecl+BooleanDecl+ArrayDecl+ObjectDecl+FloatDecl+ResizableBufferDecl+TemplateDecl+ArrayDecl+ArrowDecl+TypedArrayDecl	let obj0 = {f: null}; let arr0 = [61133, , ,]; var b0 = false; const a
+Prefix	2	51690dbf6e37ed13	inserted ArrowDecl+ArrowDecl+ObjectDecl+ConstructorFunctionDecl+ObjectDecl+ObjectDecl+BooleanDecl+StringDecl+SpecialValueDecl+StringDecl	const f0 = function(a0, a1, a2) {   a1.c = a2;   let ta0 = new Uint32A
+Prefix	3	7fcb32583bb2229f	inserted BigIntDecl+ObjectDecl+ObjectDecl+FloatDecl+BigIntDecl+SymbolDecl+ArrayDecl+TypedArrayDecl+IntegerDecl+FloatDecl+RegExpDecl+ConstructorFunctionDecl	let n0 = -701096n; let obj0 = {}; var obj1 = {}; const v0 = 127; let n
+Prefix	4	a748d076e2411a86	inserted ObjectDecl+ArrayDecl+BooleanDecl+ArrayDecl+ObjectDecl+FloatDecl+ResizableBufferDecl+TemplateDecl+ArrayDecl+ArrowDecl+ArrowDecl	let obj0 = {f: null}; let arr0 = [61133, , ,]; var b0 = false; const a
 Splice	0	19ac12882fc55628	spliced VariableDeclaration (2 stmts, 18 nodes; 2 renamed, 0 rewired, 0 declared)	let n = 42; let s = "text"; function g(x0) {   return x0 * 2; } let q0
 Splice	1	e6d6dbd8ae131135	spliced VariableDeclaration (1 stmts, 9 nodes; 0 renamed, 0 rewired, 0 declared)	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Splice	2	2dd1ce2e1198085b	spliced VariableDeclaration (1 stmts, 9 nodes; 0 renamed, 0 rewired, 0 declared)	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -52,7 +52,7 @@ PropertyAccessor	0	1126af05da24f026	property `y: "two"` -> getter	let n = 42; le
 PropertyAccessor	1	1cdd115aefb51564	property `x: 1` -> setter	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {set x(v0) {
 PropertyAccessor	2	8f6aa7c5046be4a4	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 PropertyAccessor	3	b7743f70a5a10220	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PropertyAccessor	4	712c44282db4cc3a	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PropertyAccessor	4	c0761f2cd22ad68a	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	0	09b75cbe481e73e0	new -> call	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	1	04981790a13b2fea	call -> .call/.bind	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	2	09b75cbe481e73e0	new -> call	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -73,11 +73,11 @@ Reorder	1	8467b3581d5f6f1e	swapped VariableDeclaration and VariableDeclaration	l
 Reorder	2	85e178b5ff98c32c	swapped VariableDeclaration and VariableDeclaration	let n = 42; let a = [1, 2, 3]; let s = "text"; let o = {x: 1, y: "two"
 Reorder	3	8467b3581d5f6f1e	swapped VariableDeclaration and VariableDeclaration	let n = 42; let s = "text"; let o = {x: 1, y: "two"}; let a = [1, 2, 3
 Reorder	4	85e178b5ff98c32c	swapped VariableDeclaration and VariableDeclaration	let n = 42; let a = [1, 2, 3]; let s = "text"; let o = {x: 1, y: "two"
-JitStress	0	99f39c10f2e2338b	inserted JitOptimize+Deopt	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitStress	0	0f3b2f1edff29aa9	inserted JitOptimize+JitOptimize	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JitStress	1	84c91ea116da3875	inserted JitOptimize	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitStress	2	ee94505c4d8d7b68	inserted NativeCall+ShapeChange+NativeCall	let n = 42; let s = "text"; let v0 = %OptimizeMaglevOnNextCall(f); v0.
+JitStress	2	ab283cd562e44fb1	inserted NativeCall+ShapeChange+NativeCall	let n = 42; let s = "text"; let v0 = %OptimizeMaglevOnNextCall(f); v0.
 JitStress	3	eeec9d50d0042cd8	inserted Gc+ElementsKind+OsrLoop	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitStress	4	7b2c3ee8bfd4d82d	inserted Gc+Gc+JitOptimize	let n = 42; let s = "text"; let a = [1, 2, 3]; gc({execution: "async"}
+JitStress	4	e4a6ff920a1f1c72	inserted Gc+Gc+JitOptimize	let n = 42; let s = "text"; let a = [1, 2, 3]; gc({execution: "async"}
 JitCompound	0	af96671896ae7e00	JitCompound:local_alloc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JitCompound	1	bcdbd60078306f97	JitCompound:local_alloc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JitCompound	2	b5b51d102ce831b4	JitCompound:inlined_deopt	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

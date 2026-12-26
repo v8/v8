@@ -2839,6 +2839,10 @@ REDLINE_TUNABLE(kJitOptimizeTurbofanChance,
                 "generators.JitOptimize.turbofan_chance", 0.6, 0, 1,
                 "probability of %OptimizeFunctionOnNextCall rather than "
                 "%OptimizeMaglevOnNextCall");
+REDLINE_TUNABLE(kJitOptimizeConcurrentChance,
+                "generators.JitOptimize.concurrent_chance", 0.0, 0, 1,
+                "probability of concurrent optimization followed by "
+                "%FinalizeOptimization");
 REDLINE_TUNABLE(kJitOptimizeExtraCallChance,
                 "generators.JitOptimize.extra_call_chance", 0.3, 0, 1,
                 "probability of a second call of the optimized function");
@@ -3044,9 +3048,21 @@ GEN(JitOptimize) {
   const char* tier = r.Chance(kJitOptimizeTurbofanChance())
                          ? "OptimizeFunctionOnNextCall"
                          : "OptimizeMaglevOnNextCall";
-  Push(out, cg.Stmt(mk::Native(t, tier, {mk::Id(t, target_name)})));
+  // Skip the draw when the default is 0 so existing seeds stay unchanged.
+  const bool concurrent = kJitOptimizeConcurrentChance() > 0.0 &&
+                          r.Chance(kJitOptimizeConcurrentChance());
+  std::vector<Expression*> opt_args = {mk::Id(t, target_name)};
+  if (concurrent) {
+    opt_args.push_back(mk::Str(t, "concurrent"));
+  }
+  Push(out, cg.Stmt(mk::Native(t, tier, std::move(opt_args))));
 
   Push(out, call_target(false, 0));
+  if (concurrent) {
+    Push(out, cg.Stmt(mk::Native(t, "FinalizeOptimization", {})));
+    // Call the target again so the installed optimized code runs.
+    Push(out, call_target(false, 1));
+  }
   if (r.Chance(kJitOptimizeExtraCallChance())) {
     Push(out, call_target(false, 1));
   }

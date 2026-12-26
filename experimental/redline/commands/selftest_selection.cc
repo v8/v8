@@ -6014,6 +6014,189 @@ void CheckEs2025Closures(Checker* checker) {
       "receivers",
       ro_ok, ro_ok ? "" : (ok ? "missing ReturnOverride feature" : err));
 
+  auto check_no_natives = [&](std::string_view name, uint64_t offset) {
+    Generator* gen = generators->Find(name);
+    std::string tun_err;
+    // Disable special values and nested bodies because `MaybeSpecialValue`
+    // and unrelated sub-generators do not check `ctx.natives`.
+    bool clean = gen != nullptr &&
+                 reg.Set("codegen.value.special_chance", 0.0, &tun_err);
+    for (int i = 0; i < 60 && clean; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + offset + static_cast<uint64_t>(i));
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.max_depth = 0;
+      ctx.natives = false;
+      ctx.out = &tree->root()->body;
+      gen->Generate(ctx, ctx.out);
+      fast::Walk(tree->root(), [&](fast::Node* n) {
+        if (n->Is<fast::NativeCallExpression>()) {
+          clean = false;
+        }
+        return clean;
+      });
+    }
+    reg.Reset();
+    return clean;
+  };
+  auto check_const_binding = [&](std::string_view name, uint64_t offset,
+                                 std::string_view prefix, bool* saw_const,
+                                 bool* saw_mut) {
+    Generator* gen = generators->Find(name);
+    bool ok_const = gen != nullptr;
+    for (int i = 0; i < 60 && ok_const; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + offset + static_cast<uint64_t>(i));
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.max_depth = 1;
+      ctx.out = &tree->root()->body;
+      gen->Generate(ctx, ctx.out);
+      for (const fast::Statement* stmt : tree->root()->body) {
+        if (const auto* decl = stmt->As<fast::VariableDeclaration>()) {
+          for (const auto* d : decl->declarations) {
+            const auto* id = d->target->As<fast::Identifier>();
+            if (id != nullptr && id->name.starts_with(prefix)) {
+              const Variable* v = ctx.FindVisible(id->name);
+              const bool expect =
+                  decl->declaration_kind == fast::VariableKind::kConst;
+              ok_const = ok_const && v != nullptr && v->is_constant == expect;
+              if (expect) *saw_const = true;
+            }
+          }
+        } else if (const auto* fn = stmt->As<fast::FunctionDeclaration>()) {
+          if (fn->name != nullptr && fn->name->name.starts_with(prefix)) {
+            const Variable* v = ctx.FindVisible(fn->name->name);
+            ok_const = ok_const && v != nullptr && !v->is_constant;
+            *saw_mut = true;
+          }
+        }
+      }
+    }
+    return ok_const;
+  };
+
+  auto indirect = sample("IndirectCallDispatch", 200, 10900, &ok, &err);
+  const bool indirect_ok =
+      ok && any_has(indirect, "Function.prototype.") &&
+      any_has(indirect, "delete ") && any_has(indirect, "Reflect.apply(") &&
+      any_has(indirect, "%PrepareFunctionForOptimization(") &&
+      any_has(indirect, "%OptimizeFunctionOnNextCall(") &&
+      any_has(indirect, "%OptimizeMaglevOnNextCall(");
+  checker->Check(
+      "IndirectCallDispatch: emits reflective calls, cleanup and optimization",
+      indirect_ok, indirect_ok ? "" : (ok ? "missing feature" : err));
+  checker->Check(
+      "IndirectCallDispatch: emits no native call when natives=false",
+      check_no_natives("IndirectCallDispatch", 11200), "found a native call");
+  bool saw_t_const = false;
+  bool saw_t_mut = false;
+  checker->Check(
+      "IndirectCallDispatch: marks const target as constant in ctx.visible",
+      check_const_binding("IndirectCallDispatch", 11260, "t", &saw_t_const,
+                          &saw_t_mut) &&
+          saw_t_const,
+      "missing or mutable const target");
+
+  auto wrapped = sample("HigherOrderWrapper", 200, 11300, &ok, &err);
+  const bool wrapped_ok =
+      ok && any_has(wrapped, "try {") && any_has(wrapped, "finally {") &&
+      any_has(wrapped, "%PrepareFunctionForOptimization(") &&
+      any_has(wrapped, "%DisableEagerInlining(");
+  checker->Check(
+      "HigherOrderWrapper: emits wrappers and eager-inlining control",
+      wrapped_ok, wrapped_ok ? "" : (ok ? "missing feature" : err));
+  checker->Check("HigherOrderWrapper: emits no native call when natives=false",
+                 check_no_natives("HigherOrderWrapper", 11600),
+                 "found a native call");
+  bool saw_p_const = false;
+  bool saw_p_mut = false;
+  checker->Check(
+      "HigherOrderWrapper: marks arrow producers as constant in ctx.visible",
+      check_const_binding("HigherOrderWrapper", 11660, "p", &saw_p_const,
+                          &saw_p_mut) &&
+          saw_p_const && saw_p_mut,
+      "producer mutability mismatch");
+
+  auto async_flow = sample("AsyncControlFlow", 200, 11700, &ok, &err);
+  const bool async_ok =
+      ok && any_has(async_flow, "async function") &&
+      any_has(async_flow, "async function*") &&
+      any_has(async_flow, "for await") && any_has(async_flow, "await ") &&
+      any_has(async_flow, "try {") && any_has(async_flow, "else {");
+  checker->Check(
+      "AsyncControlFlow: emits async control flow and suspension points",
+      async_ok, async_ok ? "" : (ok ? "missing feature" : err));
+  checker->Check("AsyncControlFlow: emits no native call when natives=false",
+                 check_no_natives("AsyncControlFlow", 12000),
+                 "found a native call");
+
+  auto jit_def = sample("JitOptimize", 60, 12060, &ok, &err);
+  const bool jit_def_ok = ok && !jit_def.empty() &&
+                          !any_has(jit_def, "\"concurrent\"") &&
+                          !any_has(jit_def, "%FinalizeOptimization()");
+  checker->Check("JitOptimize: emits no concurrent optimization by default",
+                 jit_def_ok, jit_def_ok ? "" : "unexpected concurrent call");
+  const bool set_conc_ok =
+      reg.Set("generators.JitOptimize.concurrent_chance", 1.0, &err);
+  Generator* jit_gen = generators->Find("JitOptimize");
+  bool saw_conc = false;
+  bool called_after_finalize = set_conc_ok && jit_gen != nullptr;
+  for (int i = 0; i < 40 && called_after_finalize; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Random rng(kSeed + 12100 + static_cast<uint64_t>(i));
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    ctx.max_depth = 1;
+    ctx.out = &tree->root()->body;
+    if (!jit_gen->Generate(ctx, ctx.out)) {
+      continue;
+    }
+    saw_conc = true;
+    const std::string src = fast::Print(tree->root());
+    if (src.find("\"concurrent\"") == std::string::npos) {
+      called_after_finalize = false;
+      break;
+    }
+    bool saw_fin = false;
+    bool saw_call = false;
+    for (fast::Statement* stmt : tree->root()->body) {
+      const auto* es = stmt->As<fast::ExpressionStatement>();
+      const auto* nat = es != nullptr
+                            ? es->expression->As<fast::NativeCallExpression>()
+                            : nullptr;
+      if (!saw_fin) {
+        if (nat != nullptr && nat->name == "FinalizeOptimization") {
+          saw_fin = true;
+        }
+        continue;
+      }
+      if (nat != nullptr && nat->name == "DeoptimizeFunction") {
+        break;
+      }
+      fast::Walk(stmt, [&](fast::Node* n) {
+        if (n->Is<fast::CallExpression>()) {
+          saw_call = true;
+        }
+        return !saw_call;
+      });
+      if (saw_call) {
+        break;
+      }
+    }
+    called_after_finalize = saw_fin && saw_call;
+  }
+  const bool jit_conc_ok = saw_conc && called_after_finalize;
+  checker->Check(
+      "JitOptimize: calls target after %FinalizeOptimization when enabled",
+      jit_conc_ok,
+      jit_conc_ok ? "" : (ok ? "missing post-finalize call" : err));
+  reg.Reset();
+
   auto cfn = sample("ConstructorFunction", 80, 10100, &ok, &err);
   const bool cfn_ok = ok && any_has(cfn, "this?.constructor || Object");
   checker->Check("ConstructorFunction: emits polymorphic new.target guard",

@@ -43,6 +43,12 @@ struct ShapesGenerator {
 //   reassignment.
 // - LoopDeoptValues puts a short counted loop with logical and numeric
 //   operations in an optimized function, and sinks results before side effects.
+// - IndirectCallDispatch makes reflective calls through `Function.prototype`,
+//   with optional own-method shadowing in an optimized wrapper.
+// - HigherOrderWrapper calls small producer functions through a wrapper,
+//   then sends values of different kinds to one consumer.
+// - AsyncControlFlow makes a named `async` function or `async` generator
+//   with loops, branches or guarded blocks and suspension points.
 std::vector<ShapesGenerator> ShapesGenerators();
 
 // Fuzzilli's program templates (V8CommonProfile.swift, ProgramTemplates.swift)

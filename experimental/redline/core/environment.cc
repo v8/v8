@@ -493,6 +493,7 @@ Environment::Environment() {
       {"BaselineOsr", 0, T::kUnknown},
       {"SetForceSlowPath", 1, T::kBoolean},
       {"DisableEagerInlining", 1, T::kFunction},
+      {"FinalizeOptimization", 0, T::kUnknown},
       {"ShareObject", 1, T::kUnknown},
       {"GetUndetectable", 0, T::kUnknown},
       {"ArrayBufferSetDetachKey", 2, T::kArrayBuffer},
