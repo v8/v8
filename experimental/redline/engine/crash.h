@@ -28,6 +28,11 @@ namespace redline {
 //    ThreadSanitizer reports use `tsan <kind> <fn>` from
 //    `WARNING: ThreadSanitizer:` and `SUMMARY: ThreadSanitizer:`. When
 //    `SUMMARY:` names no usable frame, the signature uses the first frame.
+//    `UndefinedBehaviorSanitizer` reports use `ubsan <kind> <site>` and
+//    diagnostic `CFI` reports use `cfi <kind> <site>` from
+//    `runtime error:` and `SUMMARY: UndefinedBehaviorSanitizer:`. The
+//    `<site>` is the first non-noise sanitizer frame, or `file:line` when
+//    no symbolized frame is present.
 //  - Signals: "Received signal 11 SEGV_MAPERR ..." plus the first three
 //    frames of the C stack trace that name a function (frames without a
 //    symbol, the stack-trace machinery itself and libc are skipped).

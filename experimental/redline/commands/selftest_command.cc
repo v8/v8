@@ -9,6 +9,7 @@
 // check and exits non-zero if any check failed.
 
 #include <dirent.h>
+#include <elf.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -916,6 +917,370 @@ void RunCrashSignatureChecks(Checker* checker) {
               "sig11 SEGV_MAPERR v8::internal::Foo::operator/" &&
           op_div_asan.text == "sig11 SEGV_MAPERR v8::internal::Foo::operator/",
       non_frame.text + " | " + op_div_tsan.text + " | " + op_div_asan.text);
+
+  // Synthetic `UBSan` and diagnostic `CFI` report texts.
+  const CrashSignature ubsan_sym = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/math.cpp:42:10: runtime error: shift exponent 64 is too "
+      "large for 64-bit type 'uint64_t'\n"
+      "    #0 0x55551000 in sample::Calc::Shift(int) src/math.cpp:42:10\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior "
+      "../../src/math.cpp:42:10\n"
+      "Received signal 6\n");
+  const CrashSignature ubsan_typed = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/math.cpp:42:10: runtime error: shift exponent 68 is too "
+      "large for 64-bit type 'uint64_t'\n"
+      "    #0 __ubsan_handle_shift_out_of_bounds ubsan.cpp:1:1\n"
+      "    #1 0x55552000 in sample::Calc::Shift(int) src/math.cpp:42:10\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: invalid-shift-exponent "
+      "../../src/math.cpp:42:10\n");
+  checker->Check(
+      "crash signature: `UBSan` matches across generic and typed summaries",
+      ubsan_sym.text == "ubsan invalid-shift-exponent sample::Calc::Shift" &&
+          ubsan_sym == ubsan_typed,
+      ubsan_sym.text + " | " + ubsan_typed.text);
+
+  const CrashSignature ubsan_unsym = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/math.cpp:42:10: runtime error: shift exponent 64 is too "
+      "large for 64-bit type 'uint64_t'\n"
+      "==100==WARNING: invalid path to external symbolizer!\n"
+      "    #0 0x55551000 (/tmp/d8+0x1000)\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior "
+      "../../src/math.cpp:42:10\n"
+      "Received signal 6\n"
+      "==== C stack trace ===============================\n"
+      "./d8(__ubsan_handle_shift_out_of_bounds+0x10) [0x10]\n"
+      "./d8(_ZN6sample6Caller3RunEv+0x20) [0x20]\n");
+  checker->Check(
+      "crash signature: unsymbolized `UBSan` uses `file:line` not C trace",
+      ubsan_unsym.text == "ubsan invalid-shift-exponent math.cpp:42",
+      ubsan_unsym.text);
+
+  const CrashSignature cfi_cast_a = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/node.cc:88:12: runtime error: control flow integrity check "
+      "for type 'sample::Derived' failed during base-to-derived cast "
+      "(vtable address 0x555500001000)\n"
+      "0x555500001000: note: vtable is of type 'sample::Base'\n"
+      "    #0 0x55553000 in sample::Node::Wrap(sample::Base&) "
+      "src/node.cc:88:12\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior "
+      "../../src/node.cc:88:12\n");
+  const CrashSignature cfi_cast_b = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/node.cc:88:12: runtime error: control flow integrity check "
+      "for type 'sample::Derived' failed during base-to-derived cast "
+      "(vtable address 0x7fff00009000)\n"
+      "    #0 0x7fff4000 in sample::Node::Wrap(sample::Base&) "
+      "src/node.cc:88:12\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: cfi-derived-cast "
+      "../../src/node.cc:88:12\n");
+  const CrashSignature cfi_icall = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/dispatch.cc:19:5: runtime error: control flow integrity "
+      "check for type 'void (int)' failed during indirect function call\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior "
+      "../../src/dispatch.cc:19:5\n");
+  const CrashSignature cfi_summary_only = CrashSignature::FromOutput(
+      6, 0,
+      "SUMMARY: UndefinedBehaviorSanitizer: cfi-unrelated-cast "
+      "../../src/alloc.h:66:10\n");
+  checker->Check(
+      "crash signature: `CFI` strips vtable addresses and falls back to "
+      "`file:line`",
+      cfi_cast_a.text == "cfi derived-cast sample::Node::Wrap" &&
+          cfi_cast_a == cfi_cast_b &&
+          cfi_icall.text == "cfi icall dispatch.cc:19" &&
+          cfi_summary_only.text == "cfi unrelated-cast alloc.h:66",
+      cfi_cast_a.text + " | " + cfi_cast_b.text + " | " + cfi_icall.text +
+          " | " + cfi_summary_only.text);
+
+  const CrashSignature ubsan_err = CrashSignature::FromOutput(
+      11, 0,
+      "ERROR: UndefinedBehaviorSanitizer: SEGV on unknown address 0x0\n"
+      "    #0 0x5555 in sample::Crash() src/crash.cc:5:1\n");
+  const CrashSignature spoof = CrashSignature::FromOutput(
+      11, 0,
+      "fuzzcode.js:1: runtime error: shift exponent 64 is too large\n"
+      "plain: runtime error: division by zero\n"
+      "Received signal 11 SEGV_MAPERR 0000\n");
+  const CrashSignature sig_ubsan_noise = CrashSignature::FromOutput(
+      6, 0,
+      "Received signal 6\n"
+      "./d8(__ubsan_handle_type_mismatch_v1+0x10) [0x10]\n"
+      "./d8(__cfi_slowpath+0x20) [0x20]\n"
+      "./d8(_ZN6sample4LeafEv+0x30) [0x30]\n");
+  checker->Check(
+      "crash signature: tags `UBSan` `ERROR`, ignores JS text, skips noise",
+      ubsan_err.text == "ubsan SEGV sample::Crash" &&
+          spoof.text == "sig11 SEGV_MAPERR" &&
+          sig_ubsan_noise.text == "sig6 sample::Leaf",
+      ubsan_err.text + " | " + spoof.text + " | " + sig_ubsan_noise.text);
+
+  const CrashSignature two_reports = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/a.cpp:10:2: runtime error: shift exponent 64 is too large\n"
+      "../../src/b.cpp:20:4: runtime error: control flow integrity check "
+      "failed during indirect function call\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: cfi-icall ../../src/b.cpp:20:4\n");
+  const CrashSignature bare_cfi = CrashSignature::FromOutput(
+      6, 0, "SUMMARY: UndefinedBehaviorSanitizer: cfi- ../../src/c.cpp:3:1\n");
+  const CrashSignature spoof_then_summary = CrashSignature::FromOutput(
+      6, 0,
+      "fuzzcode.js:1: runtime error: plain text\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: cfi-vcall ../../src/d.cpp:9:1\n");
+  checker->Check(
+      "crash signature: keeps `UBSan` report boundaries and rejects empty "
+      "`cfi-`",
+      two_reports.text == "ubsan invalid-shift-exponent a.cpp:10" &&
+          bare_cfi.text == "ubsan cfi- c.cpp:3" &&
+          spoof_then_summary.text == "cfi vcall d.cpp:9",
+      two_reports.text + " | " + bare_cfi.text + " | " +
+          spoof_then_summary.text);
+
+  const CrashSignature div_zero = CrashSignature::FromOutput(
+      6, 0, "../../src/d.cpp:7:1: runtime error: division by zero\n");
+  const CrashSignature neg_signed = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/d.cpp:8:1: runtime error: negation of -2147483648 cannot be "
+      "represented in type 'int'; cast to an unsigned type to negate this "
+      "value to itself\n");
+  const CrashSignature neg_unsigned = CrashSignature::FromOutput(
+      6, 0,
+      "../../src/d.cpp:9:1: runtime error: negation of 1 cannot be "
+      "represented in type 'unsigned int'\n");
+  const CrashSignature local_oob = CrashSignature::FromOutput(
+      6, 0, "../../src/d.cpp:10:1: runtime error: access out of bounds\n");
+  const CrashSignature unsym_addr = CrashSignature::FromOutput(
+      6, 0,
+      "<unknown>: runtime error: shift exponent 64 is too large\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: invalid-shift-exponent "
+      "../../src/u.cpp:12:1\n");
+  const CrashSignature unsym_no_summary =
+      CrashSignature::FromOutput(11, 0,
+                                 "0x1234: runtime error: division by zero\n"
+                                 "Received signal 11 SEGV_MAPERR 0000\n");
+  const CrashSignature trailing_slash =
+      CrashSignature::FromOutput(11, 0,
+                                 "src/:12:3: runtime error: division by zero\n"
+                                 "Received signal 11 SEGV_MAPERR 0000\n");
+  const CrashSignature error_beats_ubsan = CrashSignature::FromOutput(
+      11, 0,
+      "../../src/a.cpp:1:1: runtime error: division by zero\n"
+      "ERROR: AddressSanitizer: SEGV on unknown address 0x0\n"
+      "    #0 0x1000 in sample::Boom() src/b.cpp:2:1\n");
+  const CrashSignature spoof_then_frame = CrashSignature::FromOutput(
+      6, 0,
+      "fuzzcode.js:1: runtime error: plain text\n"
+      "    #0 0x2000 in sample::Target() src/t.cpp:4:1\n"
+      "SUMMARY: UndefinedBehaviorSanitizer: cfi-vcall ../../src/t.cpp:4:1\n");
+  checker->Check(
+      "crash signature: aligns `UBSan` kinds and edge boundaries",
+      div_zero.text == "ubsan integer-divide-by-zero d.cpp:7" &&
+          neg_signed.text == "ubsan signed-integer-overflow d.cpp:8" &&
+          neg_unsigned.text == "ubsan unsigned-integer-overflow d.cpp:9" &&
+          local_oob.text == "ubsan local-out-of-bounds d.cpp:10" &&
+          unsym_addr.text == "ubsan invalid-shift-exponent u.cpp:12" &&
+          unsym_no_summary.text == "sig11 SEGV_MAPERR" &&
+          trailing_slash.text == "sig11 SEGV_MAPERR" &&
+          error_beats_ubsan.text == "asan SEGV sample::Boom" &&
+          spoof_then_frame.text == "cfi vcall sample::Target",
+      div_zero.text + " | " + neg_signed.text + " | " + neg_unsigned.text +
+          " | " + local_oob.text + " | " + unsym_addr.text + " | " +
+          trailing_slash.text + " | " + error_beats_ubsan.text + " | " +
+          spoof_then_frame.text);
+}
+
+// Offline: `TargetOptions` sanitizer defaults and override rules. Runs before
+// `InitializeV8()` and worker threads start, so `setenv` and `unsetenv` stay
+// single-threaded.
+void RunTargetOptionsEnvChecks(Checker* checker) {
+  struct ScopedEnv {
+    const char* name;
+    bool had = false;
+    std::string old;
+    explicit ScopedEnv(const char* key) : name(key) {
+      if (const char* v = getenv(key); v != nullptr) {
+        had = true;
+        old = v;
+      }
+    }
+    ~ScopedEnv() {
+      if (had) {
+        setenv(name, old.c_str(), 1);
+      } else {
+        unsetenv(name);
+      }
+    }
+  };
+  auto write_elf = [](const std::string& path,
+                      std::initializer_list<const char*> names) {
+    std::string strtab(1, '\0');
+    std::vector<Elf64_Sym> syms(1);
+    for (const char* name : names) {
+      Elf64_Sym sym{};
+      sym.st_name = static_cast<Elf64_Word>(strtab.size());
+      strtab.append(name);
+      strtab.push_back('\0');
+      syms.push_back(sym);
+    }
+    const size_t sh_off = sizeof(Elf64_Ehdr);
+    const size_t sym_off = sh_off + 3 * sizeof(Elf64_Shdr);
+    const size_t str_off = sym_off + syms.size() * sizeof(Elf64_Sym);
+    Elf64_Ehdr ehdr{};
+    memcpy(ehdr.e_ident, ELFMAG, SELFMAG);
+    ehdr.e_ident[EI_CLASS] = ELFCLASS64;
+    ehdr.e_ident[EI_DATA] = ELFDATA2LSB;
+    ehdr.e_ident[EI_VERSION] = EV_CURRENT;
+    ehdr.e_shentsize = sizeof(Elf64_Shdr);
+    ehdr.e_shoff = sh_off;
+    ehdr.e_shnum = 3;
+    Elf64_Shdr shdrs[3]{};
+    shdrs[1].sh_type = SHT_DYNSYM;
+    shdrs[1].sh_offset = sym_off;
+    shdrs[1].sh_size = syms.size() * sizeof(Elf64_Sym);
+    shdrs[1].sh_link = 2;
+    shdrs[1].sh_entsize = sizeof(Elf64_Sym);
+    shdrs[2].sh_type = SHT_STRTAB;
+    shdrs[2].sh_offset = str_off;
+    shdrs[2].sh_size = strtab.size();
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return false;
+    bool ok =
+        write(fd, &ehdr, sizeof(ehdr)) == static_cast<ssize_t>(sizeof(ehdr)) &&
+        write(fd, shdrs, sizeof(shdrs)) ==
+            static_cast<ssize_t>(sizeof(shdrs)) &&
+        write(fd, syms.data(), shdrs[1].sh_size) ==
+            static_cast<ssize_t>(shdrs[1].sh_size) &&
+        write(fd, strtab.data(), strtab.size()) ==
+            static_cast<ssize_t>(strtab.size());
+    close(fd);
+    return ok;
+  };
+  auto count_and_get =
+      [](const std::vector<std::pair<std::string, std::string>>& env,
+         std::string_view key, std::string* value) {
+        int count = 0;
+        value->clear();
+        for (const auto& [k, v] : env) {
+          if (k == key) {
+            if (count == 0) {
+              *value = v;
+            }
+            count++;
+          }
+        }
+        return count;
+      };
+  char dir_tpl[] = "/tmp/redline-env-test.XXXXXX";
+  char* dir = mkdtemp(dir_tpl);
+  const std::string base_dir = dir != nullptr ? std::string(dir) : "";
+  const std::string plain_elf = base_dir + "/plain";
+  const std::string ubsan_elf = base_dir + "/ubsan";
+  const std::string asan_elf = base_dir + "/asan";
+  const bool wrote =
+      dir != nullptr && write_elf(plain_elf, {"main"}) &&
+      write_elf(ubsan_elf, {"__ubsan_handle_cfi_check_fail"}) &&
+      write_elf(asan_elf, {"__asan_init", "__ubsan_default_options"});
+
+  ScopedEnv save_ubsan("UBSAN_OPTIONS");
+  ScopedEnv save_cfi("CFI_OPTIONS");
+  ScopedEnv save_asan("ASAN_OPTIONS");
+  ScopedEnv save_tsan("TSAN_OPTIONS");
+  ScopedEnv save_msan("MSAN_OPTIONS");
+  ScopedEnv save_lsan("LSAN_OPTIONS");
+  unsetenv("UBSAN_OPTIONS");
+  unsetenv("ASAN_OPTIONS");
+  unsetenv("TSAN_OPTIONS");
+  unsetenv("MSAN_OPTIONS");
+  unsetenv("LSAN_OPTIONS");
+  setenv("CFI_OPTIONS", "verbosity=1", 1);
+
+  const std::string kLocal =
+      "halt_on_error=1:print_stacktrace=1:report_error_type=1";
+  const std::string kStandalone = kLocal + ":abort_on_error=1";
+
+  TargetOptions opts;
+  opts.executable = plain_elf;
+  std::string ubsan;
+  std::string cfi;
+  auto plain = opts.PlainEnvironment();
+  const bool plain_untouched =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 0 &&
+      count_and_get(plain, "CFI_OPTIONS", &cfi) == 1 && cfi == "verbosity=1";
+
+  opts.executable = ubsan_elf;
+  plain = opts.PlainEnvironment();
+  const bool standalone_ok =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 &&
+      ubsan == kStandalone;
+
+  setenv("UBSAN_OPTIONS", "", 1);
+  plain = opts.PlainEnvironment();
+  const bool empty_ok = count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 &&
+                        ubsan == kStandalone;
+
+  setenv("UBSAN_OPTIONS", "suppressions=/tmp/a", 1);
+  plain = opts.PlainEnvironment();
+  const bool inherited_merged =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 &&
+      ubsan == kStandalone + ":suppressions=/tmp/a";
+
+  opts.extra_env = {{"UBSAN_OPTIONS", "suppressions=/tmp/b"},
+                    {"UBSAN_OPTIONS", "halt_on_error=0"},
+                    {"SHM_ID", "ignored"}};
+  auto reprl = opts.ToReprlOptions("real_shm");
+  std::string shm;
+  const bool extra_overrides =
+      count_and_get(reprl.env, "UBSAN_OPTIONS", &ubsan) == 1 &&
+      ubsan == kStandalone + ":halt_on_error=0" &&
+      count_and_get(reprl.env, "SHM_ID", &shm) == 1 && shm == "real_shm";
+
+  checker->Check(
+      "target env: gates `UBSAN_OPTIONS` defaults and overrides without "
+      "duplicates",
+      wrote && plain_untouched && standalone_ok && empty_ok &&
+          inherited_merged && extra_overrides,
+      ubsan + " | shm=" + shm);
+
+  unsetenv("UBSAN_OPTIONS");
+  opts.extra_env.clear();
+  opts.executable = asan_elf;
+  plain = opts.PlainEnvironment();
+  const bool asan_no_abort =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 && ubsan == kLocal;
+
+  opts.executable = ubsan_elf;
+  setenv("CFI_OPTIONS", "abort_on_error=0", 1);
+  plain = opts.PlainEnvironment();
+  const bool cfi_blocks_abort =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 && ubsan == kLocal;
+
+  setenv("CFI_OPTIONS", "suppressions='/tmp/abort_on_error=0'", 1);
+  plain = opts.PlainEnvironment();
+  const bool quoted_ignored =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 &&
+      ubsan == kStandalone;
+
+  setenv("ASAN_OPTIONS", "abort_on_error=0", 1);
+  plain = opts.PlainEnvironment();
+  const bool asan_env_blocks_abort =
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 && ubsan == kLocal;
+
+  checker->Check(
+      "target env: avoids clobbering `abort_on_error` across sanitizers",
+      asan_no_abort && cfi_blocks_abort && quoted_ignored &&
+          asan_env_blocks_abort,
+      ubsan);
+
+  if (dir != nullptr) {
+    unlink(plain_elf.c_str());
+    unlink(ubsan_elf.c_str());
+    unlink(asan_elf.c_str());
+    rmdir(dir);
+  }
 }
 
 // Offline: the d8 bundle of a state-dependent crash (MakeReprlBundle).
@@ -7811,6 +8176,7 @@ int RunSelftest(const Flags& flags) {
 
   // Offline checks first: they need no target.
   RunCrashSignatureChecks(&checker);
+  RunTargetOptionsEnvChecks(&checker);
   RunReprlBundleChecks(&checker);
   RunCoverageHeaderChecks(&checker);
   RunFuzzilliCoverageChecks(&checker);

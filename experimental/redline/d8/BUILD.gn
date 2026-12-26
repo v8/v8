@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/sanitizers/sanitizers.gni")
 import("../../../gni/v8.gni")
 
 # The code that V8 and d8 link for Redline (v8_redline=true): the REPRL file
@@ -10,6 +11,14 @@ import("../../../gni/v8.gni")
 # Fuzzilli.
 if (v8_redline) {
   assert(!v8_fuzzilli, "v8_redline and v8_fuzzilli exclude each other")
+
+  # `gni/v8.gni` sets `-fvisibility=default` for these flags. That gives
+  # `V8` classes public LTO visibility and excludes them from `CFI` checks.
+  assert(!(is_cfi && current_toolchain == default_toolchain &&
+               (is_posix || is_fuchsia) &&
+               (v8_enable_backtrace || v8_monolithic)),
+         "v8_enable_backtrace and v8_monolithic disable Clang CFI checks; " +
+             "set both to false with is_cfi=true")
 
   # The module constructors of the compiler call the coverage runtime before
   # the static initializers run (see cov.cc).
@@ -30,6 +39,14 @@ if (v8_redline) {
       "../../..:internal_config",
       ":v8_redline_config",
     ]
+
+    # Match the targets that link the `UBSan` runtime in
+    # `build/config/sanitizers/BUILD.gn`.
+    if ((is_posix || is_fuchsia) &&
+        (is_ubsan_any ||
+         (is_cfi && use_cfi_diag && current_toolchain == default_toolchain))) {
+      defines = [ "V8_REDLINE_HAS_UBSAN_RUNTIME" ]
+    }
     deps = [
       "../../..:v8_internal_headers",
       "../../..:v8_libbase",

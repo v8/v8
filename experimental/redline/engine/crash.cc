@@ -96,6 +96,10 @@ bool IsNoiseFrame(const std::string& function, std::string_view module) {
       "__sanitizer",
       "__tsan",
       "___tsan",
+      "__ubsan",
+      "___ubsan",
+      "__cfi",
+      "___cfi",
       "_start",
       "__libc_start",
   };
@@ -249,6 +253,245 @@ std::string TsanSummaryFunction(const std::vector<std::string_view>& lines,
     return "";
   }
   return "";
+}
+
+bool IsAllDigits(std::string_view s) {
+  if (s.empty()) {
+    return false;
+  }
+  for (char c : s) {
+    if (!isdigit(static_cast<unsigned char>(c))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Parses a source token `path:line` or `path:line:col` into `file:line`.
+bool ParseSourceLocation(std::string_view token, std::string* out) {
+  if (token.empty() || token.find(' ') != std::string_view::npos ||
+      token.find('(') != std::string_view::npos ||
+      token.find(')') != std::string_view::npos ||
+      token.find('<') != std::string_view::npos ||
+      token.find('>') != std::string_view::npos) {
+    return false;
+  }
+  size_t last = token.rfind(':');
+  if (last == std::string_view::npos || !IsAllDigits(token.substr(last + 1))) {
+    return false;
+  }
+  std::string_view head = token.substr(0, last);
+  std::string_view line = token.substr(last + 1);
+  size_t prev = head.rfind(':');
+  if (prev != std::string_view::npos && IsAllDigits(head.substr(prev + 1))) {
+    line = head.substr(prev + 1);
+    head = head.substr(0, prev);
+  }
+  if (head.empty() || head.ends_with(".js") || head.ends_with(".mjs") ||
+      (head.find('/') == std::string_view::npos &&
+       head.find('.') == std::string_view::npos)) {
+    return false;
+  }
+  std::string base = Basename(head);
+  if (base.empty()) {
+    return false;
+  }
+  *out = std::move(base) + ":" + std::string(line);
+  return true;
+}
+
+// Extracts the kind and source site from a `SUMMARY:
+// UndefinedBehaviorSanitizer:` line.
+bool ParseUbsanSummaryLine(std::string_view line, std::string_view* kind,
+                           std::string* location) {
+  constexpr std::string_view kSummary = "SUMMARY: UndefinedBehaviorSanitizer: ";
+  size_t pos = line.find(kSummary);
+  if (pos == std::string_view::npos) {
+    return false;
+  }
+  std::string_view rest = Trim(line.substr(pos + kSummary.size()));
+  size_t space = rest.find(' ');
+  std::string_view parsed_kind = rest.substr(0, space);
+  if (parsed_kind.empty()) {
+    return false;
+  }
+  *kind = parsed_kind;
+  location->clear();
+  if (space != std::string_view::npos) {
+    std::string_view tail = Trim(rest.substr(space + 1));
+    std::string_view loc_token = tail.substr(0, tail.find(' '));
+    ParseSourceLocation(loc_token, location);
+  }
+  return true;
+}
+
+// Finds the summary line for the current report without crossing into the next.
+bool FindReportSummary(const std::vector<std::string_view>& lines, size_t from,
+                       std::string_view* kind, std::string* location) {
+  for (size_t i = from; i < lines.size(); i++) {
+    if (lines[i].find(": runtime error: ") != std::string_view::npos ||
+        lines[i].starts_with("==== C stack trace")) {
+      return false;
+    }
+    if (ParseUbsanSummaryLine(lines[i], kind, location)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns the first non-noise `#N` frame before the summary or signal block.
+std::string FirstSanitizerFrame(const std::vector<std::string_view>& lines,
+                                size_t from) {
+  std::string symbol;
+  for (size_t i = from; i < lines.size(); i++) {
+    std::string_view line = lines[i];
+    if (line.starts_with("SUMMARY: ") || line.starts_with("Received signal ") ||
+        line.starts_with("==== C stack trace") || line.starts_with("ERROR: ") ||
+        line.starts_with("WARNING: ") ||
+        line.find(": runtime error: ") != std::string_view::npos) {
+      break;
+    }
+    if (ParseSanitizerFrame(line, &symbol)) {
+      std::string fn = ShortFunctionName(symbol);
+      if (!fn.empty() && !IsNoiseFrame(fn, "")) {
+        return fn;
+      }
+    }
+  }
+  return "";
+}
+
+// Maps a `CFI` diagnostic line to its short check kind.
+std::string_view CfiKindFromMessage(std::string_view message) {
+  constexpr std::string_view kDuring = " failed during ";
+  size_t pos = message.find(kDuring);
+  if (pos == std::string_view::npos) {
+    return "check";
+  }
+  std::string_view phase = message.substr(pos + kDuring.size());
+  if (phase.starts_with("virtual call")) return "vcall";
+  if (phase.starts_with("non-virtual call")) return "nvcall";
+  if (phase.starts_with("base-to-derived cast")) return "derived-cast";
+  if (phase.starts_with("cast to unrelated type")) return "unrelated-cast";
+  if (phase.starts_with("indirect function call")) return "icall";
+  if (phase.starts_with("virtual pointer to member function call") ||
+      phase.starts_with("non-virtual pointer to member function call")) {
+    return "mfcall";
+  }
+  return "check";
+}
+
+// Maps a `UBSan` `runtime error:` message to a stable check kind when
+// `report_error_type` is off or no summary line exists.
+std::string_view UbsanKindFromMessage(std::string_view message) {
+  struct Pattern {
+    std::string_view needle;
+    std::string_view kind;
+  };
+  static constexpr Pattern kPatterns[] = {
+      {"shift exponent ", "invalid-shift-exponent"},
+      {"left shift of ", "invalid-shift-base"},
+      {"signed integer overflow", "signed-integer-overflow"},
+      {"unsigned integer overflow", "unsigned-integer-overflow"},
+      // Signed negation includes the cast hint. Unsigned omits it.
+      {"; cast to an unsigned type", "signed-integer-overflow"},
+      {"negation of ", "unsigned-integer-overflow"},
+      {"by -1 cannot be represented", "signed-integer-overflow"},
+      // `float-divide-by-zero` uses the same text and needs
+      // `report_error_type=1`. Default `is_ubsan` enables only integer.
+      {"division by zero", "integer-divide-by-zero"},
+      {"null pointer returned", "invalid-null-return"},
+      {"null pointer passed", "invalid-null-argument"},
+      {"applying zero offset to null pointer", "nullptr-with-offset"},
+      {"to null pointer", "nullptr-with-nonzero-offset"},
+      {"produced null pointer", "nullptr-after-nonzero-offset"},
+      {"overflowed to ", "pointer-overflow"},
+      {"null pointer of type ", "null-pointer-use"},
+      {"misaligned address ", "misaligned-pointer-use"},
+      {"alignment for pointer of type ", "alignment-assumption"},
+      {"alignment (with offset of ", "alignment-assumption"},
+      {"insufficient space for an object", "insufficient-object-size"},
+      {"which does not point to an object of type ", "dynamic-type-mismatch"},
+      {"access out of bounds", "local-out-of-bounds"},
+      {"out of bounds for type ", "out-of-bounds-index"},
+      {"unreachable program point", "unreachable-call"},
+      {"without returning a value", "missing-return"},
+      {"variable length array bound", "non-positive-vla-index"},
+      {"outside the range of representable values", "float-cast-overflow"},
+      {"not a valid value for type 'bool'", "invalid-bool-load"},
+      {"not a valid value for type ", "invalid-enum-load"},
+      {"through pointer to incorrect function type ", "function-type-mismatch"},
+      {"passing zero to __builtin_", "invalid-builtin-use"},
+      {"assumption is violated", "invalid-builtin-use"},
+      {"invalid ObjC cast", "invalid-objc-cast"},
+  };
+  for (const Pattern& p : kPatterns) {
+    if (message.find(p.needle) != std::string_view::npos) {
+      return p.kind;
+    }
+  }
+  return "undefined-behavior";
+}
+
+std::string FormatUbsanSignature(bool is_cfi, std::string_view kind,
+                                 std::string_view site) {
+  std::string result(is_cfi ? "cfi " : "ubsan ");
+  result += kind;
+  if (!site.empty()) {
+    result += ' ';
+    result += site;
+  }
+  return result;
+}
+
+// Parses a `UBSan` or diagnostic `CFI` report starting at `lines[index]`.
+std::string ParseUbsanReport(const std::vector<std::string_view>& lines,
+                             size_t index) {
+  constexpr std::string_view kRuntimeError = ": runtime error: ";
+  std::string_view line = lines[index];
+  size_t pos = line.find(kRuntimeError);
+  if (pos == std::string_view::npos) {
+    return "";
+  }
+  std::string_view loc_token = Trim(line.substr(0, pos));
+  std::string_view message = Trim(line.substr(pos + kRuntimeError.size()));
+  if (loc_token.empty() || message.empty()) {
+    return "";
+  }
+  std::string source_loc;
+  const bool has_source_loc = ParseSourceLocation(loc_token, &source_loc);
+  const bool valid_unsym = loc_token == "<unknown>" ||
+                           loc_token.starts_with("0x") ||
+                           loc_token.find("+0x") != std::string_view::npos;
+  if (!has_source_loc && !valid_unsym) {
+    return "";
+  }
+  std::string_view summary_kind;
+  std::string summary_loc;
+  const bool has_summary =
+      FindReportSummary(lines, index + 1, &summary_kind, &summary_loc);
+  if (!has_source_loc && !has_summary) {
+    return "";
+  }
+  const bool summary_is_cfi = has_summary && summary_kind.starts_with("cfi-") &&
+                              summary_kind.size() > 4;
+  const bool is_cfi =
+      message.starts_with("control flow integrity check") || summary_is_cfi;
+  std::string_view kind;
+  if (is_cfi) {
+    kind =
+        summary_is_cfi ? summary_kind.substr(4) : CfiKindFromMessage(message);
+  } else if (has_summary && summary_kind != "undefined-behavior") {
+    kind = summary_kind;
+  } else {
+    kind = UbsanKindFromMessage(message);
+  }
+  std::string site = FirstSanitizerFrame(lines, index + 1);
+  if (site.empty()) {
+    site = !source_loc.empty() ? source_loc : summary_loc;
+  }
+  return FormatUbsanSignature(is_cfi, kind, site);
 }
 
 }  // namespace
@@ -472,31 +715,73 @@ CrashSignature CrashSignature::FromOutput(int signal, int exit_code,
         }
         break;
       }
-      size_t pos = line.find("ERROR: ");
-      if (pos == std::string_view::npos) {
-        continue;
+      if (size_t pos = line.find("ERROR: "); pos != std::string_view::npos) {
+        std::string_view rest = line.substr(pos + 7);
+        size_t colon = rest.find(": ");
+        if (colon != std::string_view::npos) {
+          std::string_view tool = rest.substr(0, colon);
+          if (tool.find("Sanitizer") != std::string_view::npos) {
+            std::string_view kind = rest.substr(colon + 2);
+            size_t space = kind.find(' ');
+            if (space != std::string_view::npos) {
+              kind = kind.substr(0, space);
+            }
+            if (tool == "ThreadSanitizer") {
+              text = "tsan ";
+            } else if (tool == "UndefinedBehaviorSanitizer") {
+              text = "ubsan ";
+            } else {
+              text = "asan ";
+            }
+            text += std::string(kind);
+            std::vector<std::string> frames = CrashFrames(stderr_text);
+            if (!frames.empty()) {
+              text += " " + frames[0];
+            }
+            break;
+          }
+        }
       }
-      std::string_view rest = line.substr(pos + 7);
-      size_t colon = rest.find(": ");
-      if (colon == std::string_view::npos) {
-        continue;
+    }
+  }
+  // Check `runtime error:` lines after `ERROR:` and `TSan` `WARNING:` so a
+  // non-fatal report with `halt_on_error=0` does not mask a later fatal error.
+  if (text.empty()) {
+    for (size_t i = 0; i < lines.size(); i++) {
+      if (std::string ubsan = ParseUbsanReport(lines, i); !ubsan.empty()) {
+        text = std::move(ubsan);
+        break;
       }
-      std::string_view tool = rest.substr(0, colon);
-      if (tool.find("Sanitizer") == std::string_view::npos) {
-        continue;
+    }
+  }
+  if (text.empty()) {
+    std::string_view summary_kind;
+    std::string summary_loc;
+    for (size_t i = 0; i < lines.size(); i++) {
+      if (ParseUbsanSummaryLine(lines[i], &summary_kind, &summary_loc)) {
+        const bool is_cfi =
+            summary_kind.starts_with("cfi-") && summary_kind.size() > 4;
+        const std::string_view kind =
+            is_cfi ? summary_kind.substr(4) : summary_kind;
+        size_t block_start = i;
+        while (block_start > 0) {
+          std::string_view prev = lines[block_start - 1];
+          if (prev.starts_with("SUMMARY: ") ||
+              prev.starts_with("Received signal ") ||
+              prev.starts_with("==== C stack trace") ||
+              prev.starts_with("ERROR: ") || prev.starts_with("WARNING: ") ||
+              prev.find(": runtime error: ") != std::string_view::npos) {
+            break;
+          }
+          block_start--;
+        }
+        std::string site = FirstSanitizerFrame(lines, block_start);
+        if (site.empty()) {
+          site = summary_loc;
+        }
+        text = FormatUbsanSignature(is_cfi, kind, site);
+        break;
       }
-      std::string_view kind = rest.substr(colon + 2);
-      size_t space = kind.find(' ');
-      if (space != std::string_view::npos) {
-        kind = kind.substr(0, space);
-      }
-      text = tool == "ThreadSanitizer" ? "tsan " : "asan ";
-      text += std::string(kind);
-      std::vector<std::string> frames = CrashFrames(stderr_text);
-      if (!frames.empty()) {
-        text += " " + frames[0];
-      }
-      break;
     }
   }
 
