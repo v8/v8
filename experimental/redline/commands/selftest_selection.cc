@@ -8090,6 +8090,246 @@ void CheckRegExpPathsCoercion(Checker* checker) {
   checker->Check("Imitation: string uses toString and number uses valueOf",
                  im_ok, im_ok ? "40 samples checked" : err);
 }
+void CheckKeyedIc(Checker* checker) {
+  const Environment& env = Environment::Default();
+  std::string v8_err;
+  const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+  std::unique_ptr<SyntaxChecker> syntax =
+      v8_ok ? std::make_unique<SyntaxChecker>() : nullptr;
+  TunableRegistry& reg = TunableRegistry::Instance();
+  reg.Reset();
+
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Generator* gen = generators->Find("KeyedIc");
+  bool gen_ok = gen != nullptr && v8_ok;
+  std::string err = v8_ok ? "" : v8_err;
+  bool saw_load = false;
+  bool saw_store = false;
+  bool saw_has = false;
+  bool saw_proxy = false;
+  bool saw_define = false;
+  bool saw_literal_accessor = false;
+  bool saw_proto = false;
+  bool saw_wrapper = false;
+  bool saw_reentry = false;
+  bool saw_native = false;
+  Random rng(kSeed + 4207);
+
+  for (int i = 0; i < 200 && gen_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder b(tree.get(), &rng, &env);
+    Builder::Slot slot{&tree->root()->body, 0, tree->root()};
+    GenContext ctx = MakeGenContext(b, slot, *generators, env);
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    if (!gen->Generate(ctx, &out) || out.empty()) {
+      gen_ok = false;
+      err = "KeyedIc emitted no statements";
+      break;
+    }
+    b.InsertAll(slot, out);
+    const std::string src = fast::Print(tree->root());
+    if (!syntax->Accepts(src, &err)) {
+      gen_ok = false;
+      break;
+    }
+    saw_load |= src.find("return o0[k0]") != std::string::npos;
+    saw_store |= src.find("o0[k0] = v0") != std::string::npos;
+    saw_has |= src.find("k0 in o0") != std::string::npos;
+    saw_proxy |= src.find("new Proxy(") != std::string::npos;
+    saw_define |= src.find("Object.defineProperty(") != std::string::npos;
+    saw_literal_accessor |= src.find("kh0 = {get ") != std::string::npos ||
+                            src.find("kh0 = {set ") != std::string::npos;
+    saw_proto |= src.find("Object.create(kp") != std::string::npos;
+    saw_wrapper |= src.find("function kw0(") != std::string::npos;
+    saw_reentry |= src.find("++kd0") != std::string::npos;
+    saw_native |=
+        src.find("%PrepareFunctionForOptimization(") != std::string::npos;
+  }
+  if (gen_ok && !(saw_load && saw_store && saw_has && saw_proxy && saw_define &&
+                  saw_literal_accessor && saw_proto && saw_wrapper &&
+                  saw_reentry && saw_native)) {
+    gen_ok = false;
+    err = StringPrintf(
+        "missing shape: load=%d store=%d has=%d proxy=%d define=%d lit=%d "
+        "proto=%d wrap=%d reentry=%d native=%d",
+        saw_load, saw_store, saw_has, saw_proxy, saw_define,
+        saw_literal_accessor, saw_proto, saw_wrapper, saw_reentry, saw_native);
+  }
+  checker->Check("KeyedIc: generates valid keyed IC shapes", gen_ok, err);
+
+  // Verify that `ctx.natives = false` suppresses native calls from
+  // `KeyedIc`. Disable extra hook bodies to isolate `KeyedIc` itself.
+  err.clear();
+  bool no_natives_ok =
+      gen != nullptr && v8_ok &&
+      reg.Set("generators.KeyedIc.prepare_chance", 1.0, &err) &&
+      reg.Set("generators.KeyedIc.optimize_chance", 1.0, &err) &&
+      reg.Set("generators.KeyedIc.trap_body_chance", 0.0, &err);
+  for (int i = 0; i < 100 && no_natives_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder b(tree.get(), &rng, &env);
+    Builder::Slot slot{&tree->root()->body, 0, tree->root()};
+    GenContext ctx = MakeGenContext(b, slot, *generators, env);
+    ctx.natives = false;
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    if (!gen->Generate(ctx, &out) || out.empty()) {
+      no_natives_ok = false;
+      err = "KeyedIc emitted no statements with natives=false";
+      break;
+    }
+    b.InsertAll(slot, out);
+    if (!b.Collect([](fast::Node* n) {
+            return n->kind == fast::NodeKind::kNativeCallExpression;
+          }).empty()) {
+      no_natives_ok = false;
+      err = "KeyedIc emitted a native call with natives=false";
+      break;
+    }
+  }
+  checker->Check("KeyedIc: omits native calls when natives=false",
+                 no_natives_ok, err);
+
+  reg.Reset();
+  err.clear();
+  // Verify inverted min/max tunables and `cannot_throw = true`.
+  bool bounds_ok = gen != nullptr && v8_ok &&
+                   reg.Set("generators.KeyedIc.min_receivers", 5, &err) &&
+                   reg.Set("generators.KeyedIc.max_receivers", 2, &err) &&
+                   reg.Set("generators.KeyedIc.min_calls", 6, &err) &&
+                   reg.Set("generators.KeyedIc.max_calls", 2, &err) &&
+                   reg.Set("generators.KeyedIc.guard_chance", 0.0, &err);
+  for (int i = 0; i < 50 && bounds_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder b(tree.get(), &rng, &env);
+    Builder::Slot slot{&tree->root()->body, 0, tree->root()};
+    GenContext ctx = MakeGenContext(b, slot, *generators, env);
+    ctx.cannot_throw = true;
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    if (!gen->Generate(ctx, &out) || out.empty()) {
+      bounds_ok = false;
+      err = "KeyedIc emitted no statements under inverted bounds";
+      break;
+    }
+    for (fast::Statement* stmt : out) {
+      if (auto* es = stmt->As<fast::ExpressionStatement>();
+          es != nullptr && es->expression->Is<fast::CallExpression>()) {
+        bounds_ok = false;
+        err = "KeyedIc emitted an unguarded call with cannot_throw=true";
+        break;
+      }
+    }
+    if (!bounds_ok) {
+      break;
+    }
+    b.InsertAll(slot, out);
+    if (!syntax->Accepts(fast::Print(tree->root()), &err)) {
+      bounds_ok = false;
+      break;
+    }
+  }
+  reg.Reset();
+  checker->Check("KeyedIc: handles inverted bounds and cannot_throw", bounds_ok,
+                 err);
+
+  // Verify reuse inside a strict function skips `arguments` and namespaces.
+  // Disable extra hook bodies to inspect only `KeyedIc` node IDs.
+  err.clear();
+  bool reuse_ok =
+      gen != nullptr && v8_ok &&
+      reg.Set("generators.KeyedIc.reuse_receiver_chance", 1.0, &err) &&
+      reg.Set("generators.KeyedIc.trap_body_chance", 0.0, &err);
+  bool saw_reused_outer = false;
+  auto seed_prog = Program::Parse(
+      "\"use strict\";\n"
+      "const outerObj = {a: 1};\n"
+      "const outerArr = [1, 2];\n"
+      "const shadowed = {b: 2};\n"
+      "function host() { let x = arguments.length; }\n",
+      Lineage{}, &err);
+  reuse_ok = reuse_ok && seed_prog != nullptr;
+  for (int i = 0; i < 100 && reuse_ok; ++i) {
+    std::unique_ptr<fast::Tree> tree = seed_prog->CopyTree();
+    Builder b(tree.get(), &rng, &env);
+    Builder::Slot target_slot{};
+    bool found_slot = false;
+    for (const Builder::Slot& slot : b.InsertionSlots()) {
+      if (slot.owner != tree->root()) {
+        target_slot = slot;
+        found_slot = true;
+        break;
+      }
+    }
+    if (!found_slot) {
+      reuse_ok = false;
+      err = "missing inner function slot";
+      break;
+    }
+    GenContext ctx = MakeGenContext(b, target_slot, *generators, env);
+    ctx.Declare("nsObj", JsType::kObject, /*is_constant=*/true,
+                /*is_namespace=*/true);
+    ctx.Declare("shadowed", JsType::kObject, /*is_constant=*/true,
+                /*is_namespace=*/true);
+    if (ctx.FindVisible("arguments") == nullptr ||
+        ctx.FindVisible("nsObj") == nullptr ||
+        ctx.FindVisible("shadowed") == nullptr) {
+      reuse_ok = false;
+      err = "expected arguments, nsObj, and shadowed in ctx.visible";
+      break;
+    }
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    if (!gen->Generate(ctx, &out) || out.empty()) {
+      reuse_ok = false;
+      err = "KeyedIc emitted no statements inside strict function";
+      break;
+    }
+    b.InsertAll(target_slot, out);
+    const std::string src = fast::Print(tree->root());
+    if (!syntax->Accepts(src, &err)) {
+      reuse_ok = false;
+      break;
+    }
+    if (src.find("kf0(arguments") != std::string::npos ||
+        src.find("kw0(arguments") != std::string::npos ||
+        src.find("kf0(nsObj") != std::string::npos ||
+        src.find("kw0(nsObj") != std::string::npos ||
+        src.find("kf0(shadowed") != std::string::npos ||
+        src.find("kw0(shadowed") != std::string::npos) {
+      reuse_ok = false;
+      err = "KeyedIc reused arguments, a namespace, or a shadowed variable";
+      break;
+    }
+    saw_reused_outer |= src.find("kf0(outerObj") != std::string::npos ||
+                        src.find("kf0(outerArr") != std::string::npos;
+    std::vector<fast::Node*> nodes =
+        b.Collect([](fast::Node*) { return true; });
+    std::vector<fast::Node*> seen_id(tree->id_limit(), nullptr);
+    for (fast::Node* n : nodes) {
+      if (n->id >= seen_id.size() || seen_id[n->id] != nullptr) {
+        reuse_ok = false;
+        err = StringPrintf("KeyedIc emitted duplicate AST node ID %u (%s)",
+                           static_cast<unsigned>(n->id), n->kind_name());
+        break;
+      }
+      seen_id[n->id] = n;
+    }
+  }
+  if (reuse_ok && !saw_reused_outer) {
+    reuse_ok = false;
+    err = "KeyedIc never reused outerObj or outerArr";
+  }
+  reg.Reset();
+  checker->Check(
+      "KeyedIc: reuses safe outer receivers in strict mode with unique IDs",
+      reuse_ok, err);
+}
+
 }  // namespace
 
 void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
@@ -8166,6 +8406,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckBoundedCallArguments(checker);
   CheckDefinePropertyElementKey(checker);
   CheckSandboxComponents(checker);
+  CheckKeyedIc(checker);
 }
 
 void RunNodeKindChecks(Checker* checker) {

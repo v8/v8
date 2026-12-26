@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <initializer_list>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "experimental/redline/core/ast_builder.h"
@@ -4825,6 +4828,611 @@ GEN(SharedCallee) {
   return true;
 }
 
+// --- Keyed inline caches -------------------------------------------------
+
+REDLINE_TUNABLE(kKeyedIcMinReceivers, "generators.KeyedIc.min_receivers", 2, 1,
+                8, "fewest receivers in one KeyedIc block");
+REDLINE_TUNABLE(kKeyedIcMaxReceivers, "generators.KeyedIc.max_receivers", 4, 1,
+                8, "most receivers in one KeyedIc block");
+REDLINE_TUNABLE(kKeyedIcPoolSize, "generators.KeyedIc.pool_size", 4, 1, 8,
+                "property names in the shared pool");
+REDLINE_TUNABLE(kKeyedIcMaxIndex, "generators.KeyedIc.max_index", 3, 0, 16,
+                "largest integer element index in the key pool");
+REDLINE_TUNABLE(kKeyedIcMaxProps, "generators.KeyedIc.max_props", 2, 0, 8,
+                "most properties on a generated plain object receiver");
+REDLINE_TUNABLE(kKeyedIcKeyCount, "generators.KeyedIc.key_count", 4, 2, 8,
+                "number of keys drawn for one KeyedIc block");
+REDLINE_TUNABLE(kKeyedIcIndexKeyChance, "generators.KeyedIc.index_key_chance",
+                0.45, 0, 1, "probability that a drawn key is an integer index");
+REDLINE_TUNABLE(kKeyedIcSymbolKeyChance, "generators.KeyedIc.symbol_key_chance",
+                0.15, 0, 1,
+                "probability that a drawn key is a well-known symbol");
+REDLINE_TUNABLE(kKeyedIcHookChance, "generators.KeyedIc.hook_chance", 0.75, 0,
+                1, "probability to include an accessor or Proxy receiver");
+REDLINE_TUNABLE(kKeyedIcMaxHooks, "generators.KeyedIc.max_hooks", 2, 1, 4,
+                "most accessor or Proxy receivers in one block");
+REDLINE_TUNABLE(kKeyedIcMaxReentry, "generators.KeyedIc.max_reentry", 4, 1, 16,
+                "most re-entrant hook invocations per block execution");
+REDLINE_TUNABLE(kKeyedIcMaxReentryCalls, "generators.KeyedIc.max_reentry_calls",
+                3, 1, 8, "most helper calls inside one re-entrant hook");
+REDLINE_TUNABLE(kKeyedIcTrapBodyChance, "generators.KeyedIc.trap_body_chance",
+                0.25, 0, 1,
+                "probability to append generated statements inside a hook");
+REDLINE_TUNABLE(kKeyedIcMaxTrapStatements,
+                "generators.KeyedIc.max_trap_statements", 2, 1, 8,
+                "most generated statements appended inside one hook");
+REDLINE_TUNABLE(kKeyedIcWrapperChance, "generators.KeyedIc.wrapper_chance", 0.6,
+                0, 1, "probability to emit a constant-key wrapper function");
+REDLINE_TUNABLE(kKeyedIcMinCalls, "generators.KeyedIc.min_calls", 3, 1, 16,
+                "fewest top-level calls to the keyed helper or wrapper");
+REDLINE_TUNABLE(kKeyedIcMaxCalls, "generators.KeyedIc.max_calls", 8, 1, 16,
+                "most top-level calls to the keyed helper or wrapper");
+REDLINE_TUNABLE(kKeyedIcPrepareChance, "generators.KeyedIc.prepare_chance", 0.5,
+                0, 1,
+                "probability to prepare the helper and wrapper for "
+                "optimization");
+REDLINE_TUNABLE(kKeyedIcOptimizeChance, "generators.KeyedIc.optimize_chance",
+                0.4, 0, 1,
+                "probability to optimize the helper or wrapper at top level");
+REDLINE_TUNABLE(kKeyedIcTurbofanChance, "generators.KeyedIc.turbofan_chance",
+                0.5, 0, 1,
+                "probability to use %OptimizeFunctionOnNextCall instead of "
+                "%OptimizeMaglevOnNextCall");
+REDLINE_TUNABLE(kKeyedIcGuardChance, "generators.KeyedIc.guard_chance", 0.8, 0,
+                1, "probability to guard a top-level call in try/catch");
+REDLINE_TUNABLE(kKeyedIcReuseReceiverChance,
+                "generators.KeyedIc.reuse_receiver_chance", 0.25, 0, 1,
+                "probability to reuse a visible object as a data receiver");
+
+enum class KeyedIcOp : uint8_t { kLoad, kStore, kHas };
+
+struct KeyedIcKey {
+  enum class Kind : uint8_t { kIndex, kName, kSymbol };
+  Kind kind = Kind::kIndex;
+  int64_t index = 0;
+  std::string_view name;
+};
+
+struct KeyedIcReceiver {
+  std::string_view name;
+  size_t hook_key_index = 0;
+};
+
+// Builds a fresh expression node for `key`.
+Expression* KeyedIcKeyExpr(Tree* t, const KeyedIcKey& key) {
+  switch (key.kind) {
+    case KeyedIcKey::Kind::kIndex:
+      return mk::Num(t, static_cast<double>(key.index));
+    case KeyedIcKey::Kind::kName:
+      return mk::Str(t, key.name);
+    case KeyedIcKey::Kind::kSymbol:
+      return mk::Member(t, mk::Id(t, "Symbol"), key.name);
+  }
+  return mk::Num(t, 0);
+}
+
+// Builds a property key node for an object literal property and sets
+// `computed`.
+Expression* KeyedIcLiteralKey(Tree* t, const KeyedIcKey& key, bool* computed) {
+  switch (key.kind) {
+    case KeyedIcKey::Kind::kIndex:
+      *computed = false;
+      return mk::Num(t, static_cast<double>(key.index));
+    case KeyedIcKey::Kind::kName:
+      *computed = false;
+      return mk::Id(t, key.name);
+    case KeyedIcKey::Kind::kSymbol:
+      *computed = true;
+      return mk::Member(t, mk::Id(t, "Symbol"), key.name);
+  }
+  *computed = false;
+  return mk::Num(t, 0);
+}
+
+// Draws one key from integer indices, short property names, or well-known
+// symbols.
+KeyedIcKey DrawKeyedIcKey(Random& r, int pool_size, int max_index) {
+  static constexpr std::string_view kNames[] = {"a", "b", "c", "d",
+                                                "e", "f", "g", "h"};
+  constexpr int kMaxNames =
+      static_cast<int>(sizeof(kNames) / sizeof(kNames[0]));
+  const double roll = r.Double();
+  const double index_p = kKeyedIcIndexKeyChance();
+  const double symbol_p = kKeyedIcSymbolKeyChance();
+  KeyedIcKey key;
+  if (roll < index_p) {
+    key.kind = KeyedIcKey::Kind::kIndex;
+    key.index = r.Range(0, std::max(0, max_index));
+  } else if (roll < index_p + symbol_p) {
+    key.kind = KeyedIcKey::Kind::kSymbol;
+    key.name = kWellKnownSymbols[r.Index(sizeof(kWellKnownSymbols) /
+                                         sizeof(kWellKnownSymbols[0]))];
+  } else {
+    key.kind = KeyedIcKey::Kind::kName;
+    const size_t limit =
+        static_cast<size_t>(std::clamp(pool_size, 1, kMaxNames));
+    key.name = kNames[r.Index(limit)];
+  }
+  return key;
+}
+
+// Wraps `stmts` in a `try` block with a fresh catch binding.
+Statement* GuardStatements(GenContext& ctx, Statements stmts) {
+  return mk::Try(T(ctx), std::move(stmts), ctx.builder.FreshName("e"), {});
+}
+
+// Builds a call to `fn_name` or `wrap_name` for `receiver`.
+Expression* BuildKeyedIcCall(GenContext& ctx, KeyedIcOp op,
+                             std::string_view fn_name,
+                             std::string_view wrap_name,
+                             std::string_view receiver, const KeyedIcKey& key,
+                             bool use_wrapper, int max_index) {
+  Tree* t = T(ctx);
+  if (use_wrapper && !wrap_name.empty()) {
+    return mk::Call(t, mk::Id(t, wrap_name), {mk::Id(t, receiver)});
+  }
+  std::vector<Expression*> args = {mk::Id(t, receiver), KeyedIcKeyExpr(t, key)};
+  if (op == KeyedIcOp::kStore) {
+    args.push_back(mk::Num(
+        t, static_cast<double>(ctx.rng().Range(0, std::max(0, max_index)))));
+  }
+  return mk::Call(t, mk::Id(t, fn_name), std::move(args));
+}
+
+// Builds a keyed helper (`o[k]`, `o[k] = v`, or `k in o`) with varied
+// receivers, mixed keys, and bounded re-entrant hooks.
+GEN(KeyedIc) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const bool guard_all = ctx.cannot_throw;
+  const int pool_size = kKeyedIcPoolSize.AsInt();
+  const int max_index = std::max(0, kKeyedIcMaxIndex.AsInt());
+  const int min_recv = std::max(1, kKeyedIcMinReceivers.AsInt());
+  const int max_recv = std::max(min_recv, kKeyedIcMaxReceivers.AsInt());
+  const int total_recv = static_cast<int>(r.Range(min_recv, max_recv));
+  const int key_count = std::max(2, kKeyedIcKeyCount.AsInt());
+  const int max_reentry = std::max(1, kKeyedIcMaxReentry.AsInt());
+  const int max_reentry_calls = std::max(1, kKeyedIcMaxReentryCalls.AsInt());
+  const int arr_len = std::max(2, max_index + 1);
+  const KeyedIcOp op = static_cast<KeyedIcOp>(r.Index(3));
+
+  auto maybe_guard = [&](Statement* stmt) -> Statement* {
+    if (guard_all || r.Chance(kKeyedIcGuardChance())) {
+      return GuardStatements(ctx, {stmt});
+    }
+    return stmt;
+  };
+
+  auto make_smi_array = [&]() -> ArrayExpression* {
+    std::vector<Expression*> elems;
+    elems.reserve(static_cast<size_t>(arr_len));
+    for (int e = 0; e < arr_len; e++) {
+      elems.push_back(mk::Num(t, static_cast<double>(e)));
+    }
+    return mk::Array(t, std::move(elems));
+  };
+
+  // Draw the shared key pool before creating wrappers and hooks.
+  std::vector<KeyedIcKey> keys;
+  keys.reserve(static_cast<size_t>(key_count));
+  for (int i = 0; i < key_count; i++) {
+    keys.push_back(DrawKeyedIcKey(r, pool_size, max_index));
+  }
+
+  // Emit the keyed-access helper function.
+  std::string_view fn_name = ctx.builder.FreshName("kf");
+  std::string_view p_obj = ctx.builder.FreshName("o");
+  std::string_view p_key = ctx.builder.FreshName("k");
+  std::vector<std::string_view> fn_params = {p_obj, p_key};
+  std::vector<JsType> fn_types = {JsType::kObject, JsType::kUnknown};
+  Statements fn_body;
+  if (op == KeyedIcOp::kLoad) {
+    fn_body.push_back(
+        mk::Return(t, mk::Index(t, mk::Id(t, p_obj), mk::Id(t, p_key))));
+  } else if (op == KeyedIcOp::kStore) {
+    std::string_view p_val = ctx.builder.FreshName("v");
+    fn_params.push_back(p_val);
+    fn_types.push_back(JsType::kUnknown);
+    fn_body.push_back(mk::ExprStmt(
+        t, mk::Assign(t, mk::Index(t, mk::Id(t, p_obj), mk::Id(t, p_key)),
+                      mk::Id(t, p_val))));
+    fn_body.push_back(mk::Return(t, mk::Id(t, p_val)));
+  } else {
+    fn_body.push_back(mk::Return(
+        t, mk::Binary(t, BinaryOp::kIn, mk::Id(t, p_key), mk::Id(t, p_obj))));
+  }
+  Push(out,
+       mk::FunctionDecl(t, fn_name, std::move(fn_params), std::move(fn_body)));
+  ctx.Declare(fn_name, JsType::kFunction);
+  ctx.builder.RecordInfo(fn_name).parameters = std::move(fn_types);
+
+  // Optionally emit a wrapper that passes one constant key to the helper.
+  std::string_view wrap_name;
+  if (r.Chance(kKeyedIcWrapperChance())) {
+    wrap_name = ctx.builder.FreshName("kw");
+    std::string_view wp = ctx.builder.FreshName("o");
+    const KeyedIcKey& wkey = r.Pick(keys);
+    std::vector<Expression*> wargs = {mk::Id(t, wp), KeyedIcKeyExpr(t, wkey)};
+    if (op == KeyedIcOp::kStore) {
+      wargs.push_back(mk::Num(t, static_cast<double>(r.Range(0, max_index))));
+    }
+    Push(out, mk::FunctionDecl(t, wrap_name, {wp},
+                               {mk::Return(t, mk::Call(t, mk::Id(t, fn_name),
+                                                       std::move(wargs)))}));
+    ctx.Declare(wrap_name, JsType::kFunction);
+    ctx.builder.RecordInfo(wrap_name).parameters = {JsType::kObject};
+  }
+
+  // Create plain data receivers first so hooks can read them safely.
+  const bool want_hook = total_recv >= 2 && r.Chance(kKeyedIcHookChance());
+  const int hook_count =
+      want_hook
+          ? std::min(total_recv - 1, 1 + r.SmallCount(std::max(
+                                             0, kKeyedIcMaxHooks.AsInt() - 1)))
+          : 0;
+  const int data_count = total_recv - hook_count;
+  std::vector<KeyedIcReceiver> receivers;
+  receivers.reserve(static_cast<size_t>(total_recv));
+  std::vector<std::string_view> data_names;
+  data_names.reserve(static_cast<size_t>(data_count));
+
+  // Collect distinct outer receivers before declaring fresh ones. Skip
+  // `arguments` because hooks shadow it, and skip module namespaces.
+  std::vector<std::string_view> reusable;
+  for (const Variable& v : ctx.visible) {
+    // Inspect the innermost binding only so shadowed entries stay skipped.
+    if (ctx.FindVisible(v.name) != &v) {
+      continue;
+    }
+    if (v.name == "arguments" || v.is_namespace) {
+      continue;
+    }
+    if (v.type != JsType::kObject && v.type != JsType::kArray &&
+        v.type != JsType::kTypedArray) {
+      continue;
+    }
+    reusable.push_back(v.name);
+  }
+
+  for (int i = 0; i < data_count; i++) {
+    if (!reusable.empty() && r.Chance(kKeyedIcReuseReceiverChance())) {
+      const size_t pick = r.Index(reusable.size());
+      const std::string_view existing = reusable[pick];
+      reusable.erase(reusable.begin() + static_cast<ptrdiff_t>(pick));
+      receivers.push_back({existing, 0});
+      data_names.push_back(existing);
+      continue;
+    }
+    Expression* init = nullptr;
+    JsType rtype = JsType::kObject;
+    std::string_view prefix = "ko";
+    switch (r.Index(6)) {
+      case 0: {
+        std::vector<Node*> props;
+        const int nprops = r.SmallCount(std::max(0, kKeyedIcMaxProps.AsInt()));
+        for (int p = 0; p < nprops; p++) {
+          KeyedIcKey pk = DrawKeyedIcKey(r, pool_size, max_index);
+          bool computed = false;
+          Expression* pkey = KeyedIcLiteralKey(t, pk, &computed);
+          props.push_back(mk::Prop(
+              t, pkey, mk::Num(t, static_cast<double>(r.Range(0, max_index))),
+              computed));
+        }
+        init = mk::Object(t, std::move(props));
+        break;
+      }
+      case 1: {
+        init = make_smi_array();
+        rtype = JsType::kArray;
+        prefix = "ka";
+        break;
+      }
+      case 2: {
+        std::vector<Expression*> elems;
+        elems.reserve(static_cast<size_t>(arr_len));
+        for (int e = 0; e < arr_len; e++) {
+          elems.push_back(mk::Num(t, static_cast<double>(e) + 0.5));
+        }
+        init = mk::Array(t, std::move(elems));
+        rtype = JsType::kArray;
+        prefix = "ka";
+        break;
+      }
+      case 3: {
+        std::vector<Expression*> elems;
+        elems.reserve(static_cast<size_t>(arr_len));
+        for (int e = 0; e < arr_len; e++) {
+          elems.push_back(e % 2 == 1 ? nullptr
+                                     : mk::Num(t, static_cast<double>(e)));
+        }
+        init = mk::Array(t, std::move(elems));
+        rtype = JsType::kArray;
+        prefix = "ka";
+        break;
+      }
+      case 4: {
+        const char* ctor = r.Pick({"Int32Array", "Uint8Array", "Float64Array"});
+        init = mk::New(t, mk::Id(t, ctor),
+                       {mk::Num(t, static_cast<double>(arr_len))});
+        rtype = JsType::kTypedArray;
+        prefix = "kta";
+        break;
+      }
+      default: {
+        init = mk::CallMethod(t, mk::Id(t, "Object"), "create", {mk::Null(t)});
+        break;
+      }
+    }
+    std::string_view rname = ctx.builder.FreshName(prefix);
+    Push(out, mk::Const(t, rname, init));
+    ctx.Declare(rname, rtype, /*is_constant=*/true);
+    receivers.push_back({rname, 0});
+    data_names.push_back(rname);
+  }
+
+  // Use a monotonic counter to cap total re-entrant hook calls.
+  std::string_view depth_name;
+  if (hook_count > 0) {
+    depth_name = ctx.builder.FreshName("kd");
+    Push(out, mk::Let(t, depth_name, mk::Num(t, 0)));
+    ctx.Declare(depth_name, JsType::kNumber, /*is_constant=*/true);
+  }
+
+  // Builds a bounded re-entrant body for an accessor or `Proxy` trap.
+  auto make_hook_body = [&](GenContext& nested, Expression* ret_expr) {
+    Statements reentry;
+    const int calls = 1 + r.SmallCount(max_reentry_calls - 1);
+    for (int i = 0; i < calls; i++) {
+      std::string_view target = r.Pick(data_names);
+      const bool use_wrap = !wrap_name.empty() && r.Coin();
+      const KeyedIcKey& ckey = r.Pick(keys);
+      reentry.push_back(GuardStatements(
+          nested, {mk::ExprStmt(t, BuildKeyedIcCall(nested, op, fn_name,
+                                                    wrap_name, target, ckey,
+                                                    use_wrap, max_index))}));
+    }
+    if (r.Chance(kKeyedIcTrapBodyChance())) {
+      CodeGen inner(nested);
+      const int max_stmts = std::max(1, kKeyedIcMaxTrapStatements.AsInt());
+      Statements extra = inner.Body(nested, 1 + r.SmallCount(max_stmts - 1));
+      if (!extra.empty()) {
+        reentry.push_back(GuardStatements(nested, std::move(extra)));
+      }
+    }
+    Expression* check = mk::Binary(
+        t, BinaryOp::kLessThanEq,
+        mk::Update(t, UpdateOp::kIncrement, true, mk::Id(t, depth_name)),
+        mk::Num(t, static_cast<double>(max_reentry)));
+    Statements body = {mk::If(t, check, mk::Block(t, std::move(reentry)))};
+    if (ret_expr != nullptr) {
+      body.push_back(mk::Return(t, ret_expr));
+    }
+    return body;
+  };
+
+  auto make_getter_fn = [&]() -> FunctionExpression* {
+    GenContext nested = MethodContext(ctx);
+    Expression* ret = mk::Num(t, static_cast<double>(r.Range(0, max_index)));
+    return mk::Function(t, "", {}, make_hook_body(nested, ret));
+  };
+
+  auto make_setter_fn = [&]() -> FunctionExpression* {
+    GenContext nested = MethodContext(ctx);
+    std::string_view vp = ctx.builder.FreshName("v");
+    nested.Declare(vp, JsType::kUnknown);
+    return mk::Function(t, "", {vp}, make_hook_body(nested, nullptr));
+  };
+
+  auto make_accessor_props = [&](const KeyedIcKey& hkey, bool add_get,
+                                 bool add_set) {
+    std::vector<Node*> props;
+    if (add_get) {
+      bool computed = false;
+      Expression* pkey = KeyedIcLiteralKey(t, hkey, &computed);
+      Property* p = mk::Prop(t, pkey, make_getter_fn(), computed);
+      p->property_kind = PropertyKind::kGet;
+      props.push_back(p);
+    }
+    if (add_set) {
+      bool computed = false;
+      Expression* pkey = KeyedIcLiteralKey(t, hkey, &computed);
+      Property* p = mk::Prop(t, pkey, make_setter_fn(), computed);
+      p->property_kind = PropertyKind::kSet;
+      props.push_back(p);
+    }
+    return props;
+  };
+
+  // Emit hooked receivers with accessors or `Proxy` traps.
+  for (int i = 0; i < hook_count; i++) {
+    const size_t key_idx = r.Index(keys.size());
+    const KeyedIcKey& hkey = keys[key_idx];
+    const bool add_get = op == KeyedIcOp::kLoad || r.Coin();
+    const bool add_set = op == KeyedIcOp::kStore || !add_get || r.Coin();
+    const int kind = static_cast<int>(r.Index(4));
+    if (kind == 0) {
+      // Define an own accessor on a fresh array or plain object.
+      const bool on_array = r.Coin();
+      Expression* base = on_array ? static_cast<Expression*>(make_smi_array())
+                                  : static_cast<Expression*>(mk::Object(t, {}));
+      JsType rtype = on_array ? JsType::kArray : JsType::kObject;
+      std::string_view rname = ctx.builder.FreshName("kh");
+      Push(out, mk::Const(t, rname, base));
+      ctx.Declare(rname, rtype, /*is_constant=*/true);
+      std::vector<Node*> desc = {
+          mk::Prop(t, "configurable", mk::Bool(t, true)),
+          mk::Prop(t, "enumerable", mk::Bool(t, true)),
+      };
+      if (add_get) {
+        desc.push_back(mk::Method(t, "get", make_getter_fn()));
+      }
+      if (add_set) {
+        desc.push_back(mk::Method(t, "set", make_setter_fn()));
+      }
+      Statement* def = mk::ExprStmt(
+          t, mk::CallMethod(t, mk::Id(t, "Object"), "defineProperty",
+                            {mk::Id(t, rname), KeyedIcKeyExpr(t, hkey),
+                             mk::Object(t, std::move(desc))}));
+      Push(out, maybe_guard(def));
+      receivers.push_back({rname, key_idx});
+    } else if (kind == 1) {
+      // Emit an object literal with an accessor property.
+      std::vector<Node*> props = make_accessor_props(hkey, add_get, add_set);
+      std::string_view rname = ctx.builder.FreshName("kh");
+      Push(out, mk::Const(t, rname, mk::Object(t, std::move(props))));
+      ctx.Declare(rname, JsType::kObject, /*is_constant=*/true);
+      receivers.push_back({rname, key_idx});
+    } else if (kind == 2) {
+      // Put the accessor on a fresh prototype so built-in prototypes stay
+      // clean.
+      std::vector<Node*> props = make_accessor_props(hkey, add_get, add_set);
+      std::string_view pname = ctx.builder.FreshName("kp");
+      Push(out, mk::Const(t, pname, mk::Object(t, std::move(props))));
+      ctx.Declare(pname, JsType::kObject, /*is_constant=*/true);
+      std::string_view rname = ctx.builder.FreshName("kh");
+      Push(out, mk::Const(t, rname,
+                          mk::CallMethod(t, mk::Id(t, "Object"), "create",
+                                         {mk::Id(t, pname)})));
+      ctx.Declare(rname, JsType::kObject, /*is_constant=*/true);
+      receivers.push_back({rname, key_idx});
+    } else {
+      // Emit a `Proxy` that wraps a fresh object or array.
+      Expression* target = r.Coin()
+                               ? static_cast<Expression*>(make_smi_array())
+                               : static_cast<Expression*>(mk::Object(t, {}));
+      const bool trap_get = op == KeyedIcOp::kLoad || r.Coin();
+      const bool trap_set = op == KeyedIcOp::kStore || r.Coin();
+      const bool trap_has =
+          op == KeyedIcOp::kHas || (!trap_get && !trap_set) || r.Coin();
+      std::vector<Node*> handler;
+      auto add_trap =
+          [&](std::string_view trap_name,
+              std::initializer_list<std::pair<const char*, JsType>> param_specs,
+              auto make_fallback) {
+            GenContext nested = MethodContext(ctx);
+            std::vector<std::string_view> pnames;
+            pnames.reserve(param_specs.size());
+            for (const auto& [prefix, ptype] : param_specs) {
+              std::string_view pname = ctx.builder.FreshName(prefix);
+              nested.Declare(pname, ptype);
+              pnames.push_back(pname);
+            }
+            Expression* ret = nullptr;
+            if (r.Coin()) {
+              std::vector<Expression*> reflect_args;
+              reflect_args.reserve(pnames.size());
+              for (std::string_view pname : pnames) {
+                reflect_args.push_back(mk::Id(t, pname));
+              }
+              ret = mk::CallMethod(t, mk::Id(t, "Reflect"), trap_name,
+                                   std::move(reflect_args));
+            } else {
+              ret = make_fallback();
+            }
+            handler.push_back(
+                mk::Method(t, trap_name,
+                           mk::Function(t, "", std::move(pnames),
+                                        make_hook_body(nested, ret))));
+          };
+      if (trap_get) {
+        add_trap("get",
+                 {{"t", JsType::kObject},
+                  {"k", JsType::kUnknown},
+                  {"r", JsType::kObject}},
+                 [&]() {
+                   return mk::Num(t,
+                                  static_cast<double>(r.Range(0, max_index)));
+                 });
+      }
+      if (trap_set) {
+        add_trap("set",
+                 {{"t", JsType::kObject},
+                  {"k", JsType::kUnknown},
+                  {"v", JsType::kUnknown},
+                  {"r", JsType::kObject}},
+                 [&]() { return mk::Bool(t, true); });
+      }
+      if (trap_has) {
+        add_trap("has", {{"t", JsType::kObject}, {"k", JsType::kUnknown}},
+                 [&]() { return mk::Bool(t, r.Coin()); });
+      }
+      std::string_view rname = ctx.builder.FreshName("kh");
+      Push(out,
+           mk::Const(t, rname,
+                     mk::New(t, mk::Id(t, "Proxy"),
+                             {target, mk::Object(t, std::move(handler))})));
+      ctx.Declare(rname, JsType::kObject, /*is_constant=*/true);
+      receivers.push_back({rname, key_idx});
+    }
+  }
+
+  // Emit optional preparation, top-level calls, and optional optimization.
+  const int min_calls = std::max(1, kKeyedIcMinCalls.AsInt());
+  const int max_calls = std::max(min_calls, kKeyedIcMaxCalls.AsInt());
+  const int num_calls = static_cast<int>(r.Range(min_calls, max_calls));
+  const bool will_optimize =
+      ctx.natives && num_calls >= 2 && r.Chance(kKeyedIcOptimizeChance());
+  const bool will_prepare =
+      ctx.natives && (will_optimize || r.Chance(kKeyedIcPrepareChance()));
+  if (will_prepare) {
+    Push(out, mk::ExprStmt(t, mk::Native(t, "PrepareFunctionForOptimization",
+                                         {mk::Id(t, fn_name)})));
+    if (!wrap_name.empty()) {
+      Push(out, mk::ExprStmt(t, mk::Native(t, "PrepareFunctionForOptimization",
+                                           {mk::Id(t, wrap_name)})));
+    }
+  }
+
+  const int opt_slot =
+      will_optimize ? static_cast<int>(r.Range(1, num_calls - 1)) : -1;
+  int hook_slot = -1;
+  if (hook_count > 0) {
+    // Keep the guaranteed hook call separate from `opt_slot`.
+    if (opt_slot >= 0) {
+      const int pick =
+          static_cast<int>(r.Index(static_cast<size_t>(num_calls - 1)));
+      hook_slot = pick >= opt_slot ? pick + 1 : pick;
+    } else {
+      hook_slot = static_cast<int>(r.Index(static_cast<size_t>(num_calls)));
+    }
+  }
+  const std::string_view opt_target =
+      (!wrap_name.empty() && r.Coin()) ? wrap_name : fn_name;
+  for (int i = 0; i < num_calls; i++) {
+    if (i == opt_slot) {
+      std::string_view native = r.Chance(kKeyedIcTurbofanChance())
+                                    ? "OptimizeFunctionOnNextCall"
+                                    : "OptimizeMaglevOnNextCall";
+      Push(out,
+           mk::ExprStmt(t, mk::Native(t, native, {mk::Id(t, opt_target)})));
+      const std::string_view orecv = r.Pick(receivers).name;
+      const KeyedIcKey& okey = r.Pick(keys);
+      Push(out,
+           maybe_guard(mk::ExprStmt(
+               t, BuildKeyedIcCall(ctx, op, fn_name, wrap_name, orecv, okey,
+                                   opt_target == wrap_name, max_index))));
+      continue;
+    }
+    if (i == hook_slot) {
+      const size_t hidx = static_cast<size_t>(data_count) +
+                          r.Index(static_cast<size_t>(hook_count));
+      const KeyedIcReceiver& hr = receivers[hidx];
+      Push(out, maybe_guard(mk::ExprStmt(
+                    t, BuildKeyedIcCall(ctx, op, fn_name, wrap_name, hr.name,
+                                        keys[hr.hook_key_index], false,
+                                        max_index))));
+      continue;
+    }
+    const bool use_wrap = !wrap_name.empty() && r.Coin();
+    const std::string_view crecv = r.Pick(receivers).name;
+    const KeyedIcKey& ckey = r.Pick(keys);
+    Push(out, maybe_guard(mk::ExprStmt(
+                  t, BuildKeyedIcCall(ctx, op, fn_name, wrap_name, crecv, ckey,
+                                      use_wrap, max_index))));
+  }
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -4938,6 +5546,10 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        "function h(k, x) with a branch for each caller, callers f(k, x) "
        "with values of different kinds, warmed up, most callers optimized",
        1, kRecursive, GenSharedCallee},
+      {"KeyedIc",
+       "keyed load, store, or in across mixed receivers, keys, and "
+       "re-entrant hooks",
+       1, kRecursive, GenKeyedIc},
   };
 }
 

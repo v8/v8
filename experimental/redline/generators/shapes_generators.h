@@ -35,6 +35,7 @@ struct ShapesGenerator {
 //   different kinds.
 // - LoopCarriedValues makes values that live across nested loops of an
 //   optimized function.
+// - KeyedIc runs keyed accesses with mixed receivers, keys, and hooks.
 std::vector<ShapesGenerator> ShapesGenerators();
 
 // Fuzzilli's program templates (V8CommonProfile.swift, ProgramTemplates.swift)

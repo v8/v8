@@ -5172,6 +5172,8 @@ void RunImportAllFuzzPhaseCheck(Checker* checker) {
           "--no-value-prefix",
           "--mutator-weights=CodeGen=1",
           "--generator-weights=IntegerDecl=1",
+          // Keep the fake target alive so respawns do not reset `counts`.
+          "--max-execs-before-respawn=0",
           "--max-execs=12",
       };
       std::vector<const char*> argv;
