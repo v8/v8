@@ -6681,6 +6681,13 @@ REDLINE_TUNABLE(kReturnOverrideDiscoveredChance,
                 "probability that a receiver is an object produced by the "
                 "target's own API (DiscoveredValue) rather than "
                 "one of the generic kinds");
+REDLINE_TUNABLE(kReturnOverrideComputedFieldChance,
+                "generators.ReturnOverride.computed_field_chance", 0.25, 0, 1,
+                "probability that a public field uses a computed key");
+REDLINE_TUNABLE(kReturnOverrideFactoryChance,
+                "generators.ReturnOverride.factory_chance", 0.25, 0, 1,
+                "probability that a factory function creates two derived "
+                "classes with computed field keys");
 
 // A derived class whose base constructor returns its argument, so that the
 // derived class's fields and private members are installed on that argument
@@ -6702,10 +6709,41 @@ GEN(ReturnOverride) {
   nested.syntax.strict = true;
   nested.syntax.in_method = true;
   CodeGen inner(nested);
+  const bool use_factory = r.Chance(kReturnOverrideFactoryChance());
+  std::string_view key_param =
+      use_factory ? ctx.builder.FreshName("k") : std::string_view{};
+  GenContext field_parent =
+      use_factory ? ctx.Nested(true, false, false, false) : ctx;
+  if (use_factory) {
+    field_parent.Declare(key_param, JsType::kUnknown);
+  }
   // A field initializer has no `arguments`.
-  GenContext field_ctx = ClassFieldContext(ctx);
+  GenContext field_ctx = ClassFieldContext(field_parent);
   CodeGen field_cg(field_ctx);
+  auto random_field_key = [&]() -> Expression* {
+    switch (r.Index(4)) {
+      case 0: {
+        std::string_view name = cg.PropertyName();
+        if (name == "constructor" || name.starts_with("Symbol.")) {
+          name = "x";
+        }
+        return mk::Str(t, name);
+      }
+      case 1:
+        return mk::Num(t, static_cast<double>(r.Range(0, 4)));
+      case 2:
+        return mk::Unary(t, UnaryOp::kVoid, mk::Num(t, 0));
+      default:
+        return mk::Call(t, mk::Id(t, "Symbol"), {});
+    }
+  };
   std::vector<Node*> members;
+  if (use_factory) {
+    PropertyDefinition* cf = mk::ClassField(
+        t, mk::Id(t, key_param), field_cg.Value(JsType::kUnknown, 1), false);
+    cf->computed = true;
+    members.push_back(cf);
+  }
   struct Accessor {
     std::string_view name;
     int arity;
@@ -6717,8 +6755,15 @@ GEN(ReturnOverride) {
   for (int k = 0; k < n; k++) {
     std::string_view pname = ctx.builder.FreshName("p");
     if (!r.Chance(kReturnOverridePrivateChance())) {
-      members.push_back(
-          mk::ClassField(t, pname, field_cg.Value(JsType::kUnknown, 1)));
+      if (r.Chance(kReturnOverrideComputedFieldChance())) {
+        PropertyDefinition* cf = mk::ClassField(
+            t, random_field_key(), field_cg.Value(JsType::kUnknown, 1), false);
+        cf->computed = true;
+        members.push_back(cf);
+      } else {
+        members.push_back(
+            mk::ClassField(t, pname, field_cg.Value(JsType::kUnknown, 1)));
+      }
       continue;
     }
     if (r.Chance(0.25)) {
@@ -6756,8 +6801,24 @@ GEN(ReturnOverride) {
         MethodKind::kMethod, true));
     accessors.push_back({set, 2});
   }
-  Push(out, mk::ClassDecl(t, cls, mk::Id(t, base), std::move(members)));
-  ctx.Declare(cls, JsType::kClass);
+  std::string_view cls_alt;
+  if (use_factory) {
+    std::string_view factory = ctx.builder.FreshName("mk");
+    Push(out, mk::FunctionDecl(t, factory, {key_param},
+                               {mk::Return(t, mk::Class(t, "", mk::Id(t, base),
+                                                        std::move(members)))}));
+    ctx.Declare(factory, JsType::kFunction);
+    Push(out, mk::Const(t, cls,
+                        mk::Call(t, mk::Id(t, factory), {random_field_key()})));
+    ctx.Declare(cls, JsType::kClass, true);
+    cls_alt = ctx.builder.FreshName("D");
+    Push(out, mk::Const(t, cls_alt,
+                        mk::Call(t, mk::Id(t, factory), {random_field_key()})));
+    ctx.Declare(cls_alt, JsType::kClass, true);
+  } else {
+    Push(out, mk::ClassDecl(t, cls, mk::Id(t, base), std::move(members)));
+    ctx.Declare(cls, JsType::kClass);
+  }
   struct Receiver {
     Expression* value;
     const DiscoveredApi* source;  // the API it came from, if any
@@ -6772,7 +6833,7 @@ GEN(ReturnOverride) {
     // without introspection it falls through to a plain object.
     int kind = r.Chance(kReturnOverrideDiscoveredChance())
                    ? 5
-                   : static_cast<int>(r.Index(10));
+                   : static_cast<int>(r.Index(11));
     switch (kind) {
       case 0:
         receiver = cg.Variable();
@@ -6828,6 +6889,13 @@ GEN(ReturnOverride) {
              new_target});
         break;
       }
+      case 9:
+        receiver = mk::Member(
+            t,
+            mk::Id(t, r.Pick({"Array", "Object", "String", "Number", "Function",
+                              "RegExp", "Map", "Set", "Promise", "Error"})),
+            "prototype");
+        break;
       default:
         receiver = cg.ObjectLike();
         break;
@@ -6842,22 +6910,30 @@ GEN(ReturnOverride) {
   auto guarded = [&](Expression* e) {
     return mk::Try(t, {mk::ExprStmt(t, e)}, ctx.builder.FreshName("e"), {});
   };
-  auto accessor_calls = [&](std::string_view rv, Statements* steps) {
+  auto accessor_calls = [&](std::string_view target_cls, std::string_view rv,
+                            Statements* steps) {
     for (const Accessor& a : accessors) {
       std::vector<Expression*> args = {mk::Id(t, rv)};
       if (a.arity > 1) {
         args.push_back(cg.Value(JsType::kUnknown, 1));
       }
-      steps->push_back(
-          guarded(mk::CallMethod(t, mk::Id(t, cls), a.name, std::move(args))));
+      steps->push_back(guarded(
+          mk::CallMethod(t, mk::Id(t, target_cls), a.name, std::move(args))));
     }
   };
-  for (const Receiver& receiver : receivers) {
+  for (size_t ri = 0; ri < receivers.size(); ++ri) {
+    const Receiver& receiver = receivers[ri];
+    const std::string_view target_cls =
+        (!cls_alt.empty() &&
+         (ri % 2 == 1 || (receivers.size() == 1 && r.Coin())))
+            ? cls_alt
+            : cls;
     std::string_view rv = ctx.builder.FreshName("r");
     loop_body.push_back(mk::Let(t, rv, nullptr));
     loop_body.push_back(guarded(mk::Assign(t, mk::Id(t, rv), receiver.value)));
-    loop_body.push_back(guarded(mk::New(t, mk::Id(t, cls), {mk::Id(t, rv)})));
-    accessor_calls(rv, &loop_body);
+    loop_body.push_back(
+        guarded(mk::New(t, mk::Id(t, target_cls), {mk::Id(t, rv)})));
+    accessor_calls(target_cls, rv, &loop_body);
     // Hand the object to the embedder in between (an API that changes
     // its state, say) and read the members back afterwards; twice, so
     // that a state can be left and entered again.
@@ -6869,7 +6945,7 @@ GEN(ReturnOverride) {
         break;
       }
       loop_body.push_back(guarded(embedder));
-      accessor_calls(rv, &loop_body);
+      accessor_calls(target_cls, rv, &loop_body);
     }
   }
   std::string_view i = ctx.builder.FreshName("i");

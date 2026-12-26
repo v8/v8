@@ -729,7 +729,8 @@ Each built-in preset sets `prelude.on_demand` to 1, `explore.timeout_factor` to 
 |---|---|---|
 | `default` | none | none |
 | `maglev` | `--maglev --no-turbofan --jit-fuzzing --optimize-on-next-call-optimizes-to-maglev`, and random Maglev flags | `JitCompound`, `ValueRoundTrip` and `EqualConstruction`, and JIT, deoptimization, OSR, elements-kind, shape, inlining, shared-callee and loop-value generators |
-| `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | the same mutators and generators as `maglev`, and `TurboshaftConstant` and `TurboshaftConstantDecl` |
+| `turbofan` | `--no-turbolev --jit-fuzzing`, and random flags from the `turbolev` profile without Turbolev-only flags | `JitCompound`, `TurboshaftConstant`, and the `turbolev` generators |
+| `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | the same mutators and generators as `maglev`, plus `TurboshaftConstant`, `TurboshaftConstantDecl`, `SharedPropertyFeedback`, `LoopDeoptValues`, and `ReturnOverride` |
 | `fuzzilli` | random flags from the `fuzzilli` profile (including tier flags) | JIT, deoptimization, OSR, elements-kind and shape generators |
 | `runtime` | `--no-turbofan --no-maglev --no-sparkplug`, and random flags from the `runtime` profile | property, `PropertyDelete`, enumeration, iteration, elements-kind, constructor, prototype, proxy, freeze, shape, and GC generators. Core JIT generators are off. |
 | `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice`, `Combine` and `SyntaxInvalid` |
@@ -744,7 +745,7 @@ When V8 builds with `V8_WASM_RANDOM_FUZZERS`, the `V8WasmModule` generator calls
 Without `V8_WASM_RANDOM_FUZZERS`, `V8WasmModule` stays registered as inapplicable so `presets/wasm.json` still loads.
 Its default weight is 0 outside the `wasm` preset, and it wraps the bytes in one `WasmBytesLiteral` node.
 `InitializeV8` passes `--wasm-allow-mixed-eh-for-testing` and `--wasm-staging` to the in-process V8 so decoding and generation match `d8`.
-The `maglev` and `turbolev` presets set `stages.mutate.focus_chain` to 0.3.
+The `maglev`, `turbofan`, and `turbolev` presets set `stages.mutate.focus_chain` to 0.3.
 A preset must not raise the weight of a generator that resembles one known bug (section 10 tells why).
 
 ## 9. FAST

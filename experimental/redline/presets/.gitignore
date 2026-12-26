@@ -1,4 +1,5 @@
 # The root .gitignore ignores maglev*.json and turbo*.json (trace files).
-# These two are presets, not traces.
+# These three files are presets, not traces.
 !maglev.json
+!turbofan.json
 !turbolev.json

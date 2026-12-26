@@ -1014,6 +1014,77 @@ void RunD8FlagProfileChecks(Checker* checker) {
   checker->Check(
       "random flags: flags.compiler_trace draws guarded profile trace flags",
       trace_profiles_ok, "");
+  // `--no-turbolev` and `--no-maglev` apply only in the `turbolev` profile
+  // when fixed flags allow them, and they strip tier-only flags.
+  auto count_flag = [](D8FlagProfile profile,
+                       const std::vector<std::string>& fixed,
+                       const char* target) {
+    Random rng(29);
+    int hits = 0;
+    for (int i = 0; i < 40; ++i) {
+      for (const std::string& flag : RandomD8Flags(rng, profile, fixed)) {
+        if (flag == target) {
+          ++hits;
+          break;
+        }
+      }
+    }
+    return hits;
+  };
+  const bool set_tier_off =
+      registry.Set("flags.no_turbolev", 1, &error) &&
+      registry.Set("flags.no_maglev", 1, &error) &&
+      registry.Set("flags.no_turbolev_untagged_phis", 1, &error) &&
+      registry.Set("flags.maglev_range_verification", 1, &error) &&
+      registry.Set("flags.always_osr_from_maglev", 1, &error);
+  const int ntl_free =
+      count_flag(D8FlagProfile::kTurbolev, {}, "--no-turbolev");
+  const int ntl_with_tl =
+      count_flag(D8FlagProfile::kTurbolev, {"--turbolev"}, "--no-turbolev");
+  const int ntl_with_tlf = count_flag(D8FlagProfile::kTurbolev,
+                                      {"--turbolev-future"}, "--no-turbolev");
+  const int ntl_stripped_phi =
+      count_flag(D8FlagProfile::kTurbolev, {}, "--no-turbolev-untagged-phis");
+  const int ntl_stripped_range =
+      count_flag(D8FlagProfile::kTurbolev, {"--no-turbolev"},
+                 "--maglev-range-verification");
+  const int nm_free = count_flag(D8FlagProfile::kTurbolev, {}, "--no-maglev");
+  const int nm_with_m =
+      count_flag(D8FlagProfile::kTurbolev, {"--maglev"}, "--no-maglev");
+  const int nm_stripped_osr =
+      count_flag(D8FlagProfile::kTurbolev, {}, "--always-osr-from-maglev");
+  const int nm_in_maglev =
+      count_flag(D8FlagProfile::kMaglev, {}, "--no-maglev");
+  std::vector<std::string> sanitized = {"--turbolev", "--turbolev-future",
+                                        "--maglev-disable-builtin-reducers"};
+  SanitizeD8Flags(&sanitized, {"--no-turbolev", "--no-maglev"});
+  std::vector<std::string> drawn_tlf = {"--no-turbolev", "--turbolev-future",
+                                        "--no-maglev-range-analysis"};
+  SanitizeD8Flags(&drawn_tlf);
+  std::vector<std::string> drawn_ntl = {"--no-turbolev",
+                                        "--no-maglev-range-analysis"};
+  SanitizeD8Flags(&drawn_ntl);
+  std::vector<std::string> drawn_nm = {
+      "--no-maglev", "--optimize-maglev-optimizes-to-turbofan"};
+  SanitizeD8Flags(&drawn_nm);
+  registry.Reset();
+  const bool drawn_ok =
+      drawn_tlf == std::vector<std::string>{"--turbolev-future",
+                                            "--no-maglev-range-analysis"} &&
+      drawn_ntl == std::vector<std::string>{"--no-turbolev"} &&
+      drawn_nm == std::vector<std::string>{"--no-maglev"};
+  checker->Check(
+      "random flags: --no-turbolev and --no-maglev obey fixed flags and strip "
+      "tier-only flags",
+      set_tier_off && ntl_free == 40 && ntl_with_tl == 0 && ntl_with_tlf == 0 &&
+          ntl_stripped_phi == 0 && ntl_stripped_range == 0 && nm_free == 40 &&
+          nm_with_m == 0 && nm_stripped_osr == 0 && nm_in_maglev == 0 &&
+          sanitized.empty() && drawn_ok,
+      StringPrintf("ntl=%d tl=%d tlf=%d phi=%d range=%d nm=%d m=%d osr=%d "
+                   "mag=%d san=%zu drawn=%d",
+                   ntl_free, ntl_with_tl, ntl_with_tlf, ntl_stripped_phi,
+                   ntl_stripped_range, nm_free, nm_with_m, nm_stripped_osr,
+                   nm_in_maglev, sanitized.size(), drawn_ok ? 1 : 0));
 
   // `redline flags` draws reproducible flag sets and stops when random `d8`
   // flags are off.
@@ -1025,13 +1096,16 @@ void RunD8FlagProfileChecks(Checker* checker) {
         Flags::Parse(static_cast<int>(argv.size()), argv.data(), 2);
     return DrawD8FlagLines(parsed_flags, out, err);
   };
-  std::vector<std::string> maglev_lines, maglev_again, turbolev_lines,
-      fuzzilli_lines, wasm_lines, runtime_lines, builtins_lines, bad_out;
+  std::vector<std::string> maglev_lines, maglev_again, turbofan_lines,
+      turbolev_lines, fuzzilli_lines, wasm_lines, runtime_lines, builtins_lines,
+      bad_out;
   std::string flags_err, bad_err, disabled_err;
   const bool maglev_ok = run_flags({"--preset=maglev", "--n=20", "--seed=7"},
                                    &maglev_lines, &flags_err) &&
                          run_flags({"--preset=maglev", "--n=20", "--seed=7"},
                                    &maglev_again, &flags_err);
+  const bool turbofan_ok = run_flags(
+      {"--preset=turbofan", "--n=20", "--seed=7"}, &turbofan_lines, &flags_err);
   const bool turbolev_ok = run_flags(
       {"--preset=turbolev", "--n=20", "--seed=7"}, &turbolev_lines, &flags_err);
   const bool fuzzilli_ok = run_flags(
@@ -1070,6 +1144,13 @@ void RunD8FlagProfileChecks(Checker* checker) {
       return l.find(text) != std::string::npos;
     });
   };
+  auto any_line_has_flag = [](const std::vector<std::string>& lines,
+                              std::string_view flag) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) {
+      const std::string padded = " " + l + " ";
+      return padded.find(" " + std::string(flag) + " ") != std::string::npos;
+    });
+  };
   checker->Check(
       "random flags: the wasm, runtime and builtins presets draw their "
       "profiles",
@@ -1082,11 +1163,14 @@ void RunD8FlagProfileChecks(Checker* checker) {
       flags_err);
   checker->Check(
       "random flags: the flags command draws preset flag sets",
-      maglev_ok && turbolev_ok && fuzzilli_ok && bad_rejected &&
+      maglev_ok && turbofan_ok && turbolev_ok && fuzzilli_ok && bad_rejected &&
           disabled_rejected && maglev_lines.size() == 20 &&
-          turbolev_lines.size() == 20 && fuzzilli_lines.size() == 20 &&
-          maglev_lines == maglev_again && maglev_lines != turbolev_lines &&
-          fuzzilli_lines != turbolev_lines && saw_top_tier &&
+          turbofan_lines.size() == 20 && turbolev_lines.size() == 20 &&
+          fuzzilli_lines.size() == 20 && maglev_lines == maglev_again &&
+          maglev_lines != turbolev_lines && fuzzilli_lines != turbolev_lines &&
+          !any_line_has_flag(turbofan_lines, "--no-turbolev") &&
+          !any_line_has_flag(turbofan_lines, "--maglev-range-verification") &&
+          !any_line_has_flag(turbolev_lines, "--no-turbolev") && saw_top_tier &&
           saw_turbolev_flag && saw_fuzzilli_tier,
       flags_err);
 

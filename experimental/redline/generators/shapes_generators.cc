@@ -5989,6 +5989,456 @@ GEN(ValuePredicates) {
   return true;
 }
 
+// --- SharedPropertyFeedback ----------------------------------------------
+
+REDLINE_TUNABLE(kSharedPropMinObjects,
+                "generators.SharedPropertyFeedback.min_objects", 5, 2, 32,
+                "fewest warmup objects");
+REDLINE_TUNABLE(kSharedPropMaxObjects,
+                "generators.SharedPropertyFeedback.max_objects", 8, 2, 32,
+                "most warmup objects");
+REDLINE_TUNABLE(kSharedPropLoadChance,
+                "generators.SharedPropertyFeedback.load_chance", 0.6, 0, 1,
+                "probability of a property load rather than a store");
+REDLINE_TUNABLE(kSharedPropUniformValueChance,
+                "generators.SharedPropertyFeedback.uniform_value_chance", 0.75,
+                0, 1,
+                "probability that all warmup objects store one value kind");
+REDLINE_TUNABLE(kSharedPropPrefixFieldChance,
+                "generators.SharedPropertyFeedback.prefix_field_chance", 0.5, 0,
+                1,
+                "probability of a distinct prefix property before the shared "
+                "property");
+REDLINE_TUNABLE(
+    kSharedPropInlineHelperChance,
+    "generators.SharedPropertyFeedback.inline_helper_chance", 0.7, 0, 1,
+    "probability of an inlined helper called twice from one caller");
+REDLINE_TUNABLE(kSharedPropGuardSecondChance,
+                "generators.SharedPropertyFeedback.guard_second_chance", 0.7, 0,
+                1, "probability that warmup skips the contrasting receiver");
+REDLINE_TUNABLE(kSharedPropTurbofanChance,
+                "generators.SharedPropertyFeedback.turbofan_chance", 0.7, 0, 1,
+                "probability of requesting TurboFan instead of Maglev");
+REDLINE_TUNABLE(kSharedPropFallbackWarmup,
+                "generators.SharedPropertyFeedback.fallback_warmup", 20, 1, 256,
+                "warmup rounds when native syntax is off");
+REDLINE_TUNABLE(kSharedPropMinInt, "generators.SharedPropertyFeedback.min_int",
+                -100, -10000, 10000, "smallest Smi property value");
+REDLINE_TUNABLE(kSharedPropMaxInt, "generators.SharedPropertyFeedback.max_int",
+                1000, -10000, 10000, "largest Smi property value");
+
+Expression* SharedPropertyValue(GenContext& ctx, CodeGen& cg, int kind) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  switch (kind) {
+    case 0: {
+      const int lo = kSharedPropMinInt.AsInt();
+      const int hi = std::max(lo, kSharedPropMaxInt.AsInt());
+      return mk::Num(t, static_cast<double>(r.Range(lo, hi)));
+    }
+    case 1:
+      return DoubleLiteral(cg);
+    case 2:
+      return cg.String();
+    case 3:
+      return mk::Object(t, {});
+    default:
+      return cg.Value(JsType::kUnknown, 1);
+  }
+}
+
+Expression* ContrastingReceiver(GenContext& ctx, CodeGen& cg, Statements* out) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  switch (r.Index(10)) {
+    case 0: {
+      std::string_view fn = ctx.builder.FreshName("r");
+      Push(out, mk::FunctionDecl(t, fn, {}, {}));
+      ctx.Declare(fn, JsType::kFunction);
+      return mk::Id(t, fn);
+    }
+    case 1: {
+      std::string_view cls = ctx.builder.FreshName("R");
+      Push(out, mk::ClassDecl(t, cls, nullptr, {}));
+      ctx.Declare(cls, JsType::kClass);
+      return mk::Id(t, cls);
+    }
+    case 2:
+      return mk::Array(t, {cg.Integer(), cg.Integer()});
+    case 3:
+      return cg.String();
+    case 4:
+      return mk::New(t, mk::Id(t, "Proxy"),
+                     {mk::Object(t, {}), mk::Object(t, {})});
+    case 5:
+      return mk::New(t, mk::Id(t, "Map"), {});
+    case 6:
+      return mk::CallMethod(t, mk::Id(t, "Object"), "create", {mk::Null(t)});
+    case 7:
+      return mk::Object(t, {});
+    case 8:
+      return mk::New(t, mk::Id(t, "Date"), {mk::Num(t, 0)});
+    default:
+      return cg.Integer();
+  }
+}
+
+// Warms one property access on distinct maps with one shared property offset.
+// It pairs it with a contrasting receiver through a helper or reassignment.
+GEN(SharedPropertyFeedback) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const int min_objs = kSharedPropMinObjects.AsInt();
+  const int total = static_cast<int>(
+      r.Range(min_objs, std::max(min_objs, kSharedPropMaxObjects.AsInt())));
+  const std::string_view common = PlainName(cg);
+  const bool load = r.Chance(kSharedPropLoadChance());
+  const int value_kind = r.Chance(kSharedPropUniformValueChance())
+                             ? static_cast<int>(r.Index(4))
+                             : 4;
+  const bool with_prefix = r.Chance(kSharedPropPrefixFieldChance());
+  const bool inline_helper = r.Chance(kSharedPropInlineHelperChance());
+  const bool guard_second = r.Chance(kSharedPropGuardSecondChance());
+
+  std::vector<std::string_view> objs;
+  objs.reserve(static_cast<size_t>(total));
+  for (int i = 0; i < total; ++i) {
+    std::string_view obj = ctx.builder.FreshName("o");
+    if (with_prefix) {
+      std::string_view prefix = ctx.builder.FreshName("p");
+      Push(out, mk::Const(t, obj,
+                          mk::Object(t, {mk::Prop(t, prefix, cg.Integer())})));
+      Push(out, cg.Stmt(mk::Assign(t, mk::Member(t, mk::Id(t, obj), common),
+                                   SharedPropertyValue(ctx, cg, value_kind))));
+    } else {
+      Push(out, mk::Const(t, obj,
+                          mk::Object(t, {mk::Prop(t, common,
+                                                  SharedPropertyValue(
+                                                      ctx, cg, value_kind))})));
+    }
+    std::string_view suffix = ctx.builder.FreshName("q");
+    Push(out, cg.Stmt(mk::Assign(t, mk::Member(t, mk::Id(t, obj), suffix),
+                                 mk::Num(t, static_cast<double>(i)))));
+    ctx.Declare(obj, JsType::kObject, true);
+    objs.push_back(obj);
+  }
+
+  Expression* other_expr = ContrastingReceiver(ctx, cg, out);
+  std::string_view other = ctx.builder.FreshName("alt");
+  Push(out, mk::Const(t, other, other_expr));
+  ctx.Declare(other, JsType::kUnknown, true);
+
+  auto access = [&](GenContext& vctx, CodeGen& vcg,
+                    std::string_view recv) -> Expression* {
+    Expression* mem = mk::Member(t, mk::Id(t, recv), common);
+    if (load) {
+      return mem;
+    }
+    return mk::Assign(t, mem, SharedPropertyValue(vctx, vcg, value_kind));
+  };
+
+  GenContext fn_ctx = ctx.Nested(true, false, false, false);
+  CodeGen fn_cg(fn_ctx);
+  std::string_view helper;
+  std::string_view caller = ctx.builder.FreshName("f");
+  if (inline_helper) {
+    helper = ctx.builder.FreshName("ld");
+    std::string_view hp = ctx.builder.FreshName("o");
+    std::string_view hs = ctx.builder.FreshName("s");
+    Statements hbody = {
+        mk::If(t, mk::Id(t, hs), mk::Return(t, mk::Num(t, 0))),
+        mk::Return(t, access(fn_ctx, fn_cg, hp)),
+    };
+    Push(out, mk::FunctionDecl(t, helper, {hp, hs}, std::move(hbody)));
+    ctx.Declare(helper, JsType::kFunction);
+
+    std::string_view cp = ctx.builder.FreshName("o");
+    std::string_view cs = ctx.builder.FreshName("s");
+    Expression* first =
+        mk::Call(t, mk::Id(t, helper), {mk::Id(t, cp), mk::Bool(t, false)});
+    Expression* second =
+        mk::Call(t, mk::Id(t, helper), {mk::Id(t, other), mk::Id(t, cs)});
+    Statements cbody = {mk::Return(t, mk::Array(t, {first, second}))};
+    Push(out, mk::FunctionDecl(t, caller, {cp, cs}, std::move(cbody)));
+  } else {
+    std::string_view cp = ctx.builder.FreshName("o");
+    std::string_view cs = ctx.builder.FreshName("s");
+    std::string_view res = ctx.builder.FreshName("v");
+    Statements cbody = {
+        mk::Let(t, res, access(fn_ctx, fn_cg, cp)),
+        mk::If(t, mk::Id(t, cs), mk::Return(t, mk::Id(t, res))),
+        mk::ExprStmt(t, mk::Assign(t, mk::Id(t, cp), mk::Id(t, other))),
+        mk::Return(t, access(fn_ctx, fn_cg, cp)),
+    };
+    Push(out, mk::FunctionDecl(t, caller, {cp, cs}, std::move(cbody)));
+  }
+  ctx.Declare(caller, JsType::kFunction);
+
+  auto guarded_call = [&](std::string_view arg, bool skip) -> Statement* {
+    Expression* call =
+        mk::Call(t, mk::Id(t, caller), {mk::Id(t, arg), mk::Bool(t, skip)});
+    return mk::Try(t, {mk::ExprStmt(t, call)}, ctx.builder.FreshName("e"), {});
+  };
+
+  std::vector<Expression*> elems;
+  elems.reserve(objs.size());
+  for (std::string_view obj : objs) {
+    elems.push_back(mk::Id(t, obj));
+  }
+  std::string_view arr = ctx.builder.FreshName("vs");
+  Push(out, mk::Const(t, arr, mk::Array(t, std::move(elems))));
+  ctx.Declare(arr, JsType::kArray, true);
+
+  if (ctx.natives) {
+    if (!helper.empty()) {
+      Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                   {mk::Id(t, helper)})));
+    }
+    Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                 {mk::Id(t, caller)})));
+    std::string_view x = ctx.builder.FreshName("x");
+    Push(out, mk::ForOf(t, VariableKind::kConst, x, mk::Id(t, arr),
+                        mk::Block(t, {guarded_call(x, guard_second)})));
+    const char* tier = r.Chance(kSharedPropTurbofanChance())
+                           ? "OptimizeFunctionOnNextCall"
+                           : "OptimizeMaglevOnNextCall";
+    Push(out, cg.Stmt(mk::Native(t, tier, {mk::Id(t, caller)})));
+  } else {
+    std::string_view x = ctx.builder.FreshName("x");
+    Statement* inner = mk::ForOf(t, VariableKind::kConst, x, mk::Id(t, arr),
+                                 mk::Block(t, {guarded_call(x, guard_second)}));
+    std::string_view i = ctx.builder.FreshName("i");
+    Push(out,
+         mk::CountedLoop(
+             t, i,
+             mk::Num(t, static_cast<double>(kSharedPropFallbackWarmup.AsInt())),
+             mk::Block(t, {inner})));
+  }
+  Push(out, guarded_call(objs.front(), true));
+  Push(out, guarded_call(objs.front(), false));
+  return true;
+}
+
+// --- LoopDeoptValues -----------------------------------------------------
+
+REDLINE_TUNABLE(kLoopDeoptMinInit, "generators.LoopDeoptValues.min_init", -8,
+                -64, 64, "smallest initial numeric value");
+REDLINE_TUNABLE(kLoopDeoptMaxInit, "generators.LoopDeoptValues.max_init", 8,
+                -64, 64, "largest initial numeric value");
+REDLINE_TUNABLE(kLoopDeoptMinStart, "generators.LoopDeoptValues.min_start", -3,
+                -32, 32, "smallest loop start value");
+REDLINE_TUNABLE(kLoopDeoptMaxStart, "generators.LoopDeoptValues.max_start", 5,
+                -32, 32, "largest loop start value");
+REDLINE_TUNABLE(kLoopDeoptMinIters, "generators.LoopDeoptValues.min_iters", 3,
+                1, 64, "fewest loop iterations");
+REDLINE_TUNABLE(kLoopDeoptMaxIters, "generators.LoopDeoptValues.max_iters", 8,
+                1, 64, "most loop iterations");
+REDLINE_TUNABLE(kLoopDeoptMaxOperand, "generators.LoopDeoptValues.max_operand",
+                4, 1, 32, "largest right operand for the numeric operation");
+REDLINE_TUNABLE(kLoopDeoptTurbofanChance,
+                "generators.LoopDeoptValues.turbofan_chance", 0.7, 0, 1,
+                "probability of requesting TurboFan instead of Maglev");
+REDLINE_TUNABLE(kLoopDeoptFallbackWarmup,
+                "generators.LoopDeoptValues.fallback_warmup", 20, 1, 256,
+                "warmup calls when native syntax is off");
+
+// Builds a short counted loop inside an optimized function. It combines the
+// loop counter with an outer value with logical and numeric operators. It
+// writes the result into a sink before an allocation or deoptimization point.
+GEN(LoopDeoptValues) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const int min_init = kLoopDeoptMinInit.AsInt();
+  const int64_t init_val =
+      r.Range(min_init, std::max(min_init, kLoopDeoptMaxInit.AsInt()));
+  const int min_start = kLoopDeoptMinStart.AsInt();
+  const int max_start = std::max(min_start, kLoopDeoptMaxStart.AsInt());
+  const int64_t start = r.Range(min_start, max_start);
+  const int min_iters = kLoopDeoptMinIters.AsInt();
+  const int max_iters = std::max(min_iters, kLoopDeoptMaxIters.AsInt());
+  const int64_t end = start + r.Range(min_iters, max_iters);
+  const int64_t rhs_val = r.Range(1, std::max(1, kLoopDeoptMaxOperand.AsInt()));
+
+  std::string_view ext = ctx.builder.FreshName("x");
+  bool use_param = false;
+  bool use_ts_const = false;
+  switch (r.Index(5)) {
+    case 0:
+      Push(out, mk::Let(t, ext, mk::Num(t, static_cast<double>(init_val))));
+      Push(out, cg.Stmt(mk::Update(
+                    t, r.Coin() ? UpdateOp::kIncrement : UpdateOp::kDecrement,
+                    false, mk::Id(t, ext))));
+      ctx.Declare(ext, JsType::kNumber);
+      break;
+    case 1:
+      Push(out, mk::Const(t, ext, mk::Num(t, static_cast<double>(init_val))));
+      ctx.Declare(ext, JsType::kNumber, true);
+      break;
+    case 2:
+      use_param = true;
+      break;
+    case 3:
+      Push(out, mk::Const(t, ext, cg.Number()));
+      ctx.Declare(ext, JsType::kNumber, true);
+      break;
+    default:
+      if (ctx.natives) {
+        use_ts_const = true;
+      } else {
+        Push(out, mk::Let(t, ext, mk::Num(t, static_cast<double>(init_val))));
+        Push(out, cg.Stmt(mk::Update(t, UpdateOp::kIncrement, false,
+                                     mk::Id(t, ext))));
+        ctx.Declare(ext, JsType::kNumber);
+      }
+      break;
+  }
+
+  std::string_view fn = ctx.builder.FreshName("f");
+  std::string_view idx = ctx.builder.FreshName("i");
+  std::string_view mid = ctx.builder.FreshName("t");
+  std::string_view val = ctx.builder.FreshName("v");
+  std::string_view acc = ctx.builder.FreshName("acc");
+  std::string_view key = PlainName(cg);
+
+  const bool swap_ops = r.Coin();
+  const std::string_view lhs = swap_ops ? ext : idx;
+  const std::string_view rhs = swap_ops ? idx : ext;
+  Expression* combined = nullptr;
+  switch (r.Index(4)) {
+    case 0:
+      combined =
+          mk::Logical(t, LogicalOp::kAnd, mk::Id(t, lhs), mk::Id(t, rhs));
+      break;
+    case 1:
+      combined = mk::Logical(t, LogicalOp::kOr, mk::Id(t, lhs), mk::Id(t, rhs));
+      break;
+    case 2:
+      combined =
+          mk::Logical(t, LogicalOp::kNullish, mk::Id(t, lhs), mk::Id(t, rhs));
+      break;
+    default:
+      combined = mk::Cond(t, mk::Id(t, lhs), mk::Id(t, rhs), mk::Id(t, lhs));
+      break;
+  }
+
+  static constexpr BinaryOp kOps[] = {
+      BinaryOp::kAdd,       BinaryOp::kSub,        BinaryOp::kMul,
+      BinaryOp::kBitOr,     BinaryOp::kBitAnd,     BinaryOp::kBitXor,
+      BinaryOp::kShiftLeft, BinaryOp::kShiftRight, BinaryOp::kShiftRightLogical,
+  };
+  const BinaryOp op = kOps[r.Index(std::size(kOps))];
+
+  Statements loop_body;
+  loop_body.push_back(mk::Const(t, mid, combined));
+  loop_body.push_back(
+      mk::Const(t, val,
+                mk::Binary(t, op, mk::Id(t, mid),
+                           mk::Num(t, static_cast<double>(rhs_val)))));
+
+  const size_t sink_kind = r.Index(4);
+  if (sink_kind == 0) {
+    std::string_view sink = ctx.builder.FreshName("s");
+    loop_body.push_back(
+        mk::Const(t, sink, mk::Object(t, {mk::Prop(t, key, mk::Id(t, val))})));
+  } else if (sink_kind == 1) {
+    std::string_view sink = ctx.builder.FreshName("s");
+    loop_body.push_back(mk::Const(t, sink, mk::Array(t, {mk::Id(t, val)})));
+  } else if (sink_kind == 2) {
+    std::string_view sink = ctx.builder.FreshName("s");
+    loop_body.push_back(mk::Const(t, sink, mk::Object(t, {})));
+    loop_body.push_back(mk::ExprStmt(
+        t, mk::Assign(t, mk::Member(t, mk::Id(t, sink), key), mk::Id(t, val))));
+  } else {
+    loop_body.push_back(
+        mk::ExprStmt(t, mk::Assign(t, mk::Id(t, acc), mk::Id(t, val))));
+  }
+
+  switch (r.Index(5)) {
+    case 0:
+      loop_body.push_back(
+          mk::FunctionDecl(t, ctx.builder.FreshName("g"), {}, {}));
+      break;
+    case 1:
+      loop_body.push_back(
+          mk::Const(t, ctx.builder.FreshName("g"), mk::Arrow(t, {}, {})));
+      break;
+    case 2:
+      loop_body.push_back(mk::Const(t, ctx.builder.FreshName("u"),
+                                    mk::Array(t, {mk::Id(t, idx)})));
+      break;
+    case 3:
+      loop_body.push_back(
+          mk::Const(t, ctx.builder.FreshName("u"),
+                    mk::Object(t, {mk::Prop(t, key, mk::Id(t, idx))})));
+      break;
+    default:
+      if (ctx.natives) {
+        loop_body.push_back(
+            mk::ExprStmt(t, mk::Native(t, "DeoptimizeNow", {})));
+      } else {
+        loop_body.push_back(
+            mk::FunctionDecl(t, ctx.builder.FreshName("g"), {}, {}));
+      }
+      break;
+  }
+
+  Statement* loop =
+      mk::For(t, mk::Let(t, idx, mk::Num(t, static_cast<double>(start))),
+              mk::Binary(t, BinaryOp::kLessThan, mk::Id(t, idx),
+                         mk::Num(t, static_cast<double>(end))),
+              mk::Update(t, UpdateOp::kIncrement, false, mk::Id(t, idx)),
+              mk::Block(t, std::move(loop_body)));
+
+  Statements fbody;
+  if (use_ts_const) {
+    fbody.push_back(
+        mk::Const(t, ext,
+                  mk::Native(t, "TurboshaftInt32Constant",
+                             {mk::Num(t, static_cast<double>(init_val))})));
+  }
+  if (sink_kind == 3) {
+    fbody.push_back(mk::Let(t, acc, mk::Num(t, 0)));
+  }
+  fbody.push_back(loop);
+  fbody.push_back(mk::Return(t, mk::Id(t, sink_kind == 3 ? acc : ext)));
+
+  std::vector<std::string_view> params;
+  if (use_param) {
+    params.push_back(ext);
+  }
+  Push(out, mk::FunctionDecl(t, fn, params, std::move(fbody)));
+  ctx.Declare(fn, JsType::kFunction);
+
+  auto make_call = [&]() -> Statement* {
+    std::vector<Expression*> args;
+    if (use_param) {
+      args.push_back(mk::Num(t, static_cast<double>(init_val)));
+    }
+    return mk::Try(
+        t, {mk::ExprStmt(t, mk::Call(t, mk::Id(t, fn), std::move(args)))},
+        ctx.builder.FreshName("e"), {});
+  };
+
+  if (ctx.natives) {
+    Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                 {mk::Id(t, fn)})));
+    Push(out, make_call());
+    const char* tier = r.Chance(kLoopDeoptTurbofanChance())
+                           ? "OptimizeFunctionOnNextCall"
+                           : "OptimizeMaglevOnNextCall";
+    Push(out, cg.Stmt(mk::Native(t, tier, {mk::Id(t, fn)})));
+    Push(out, make_call());
+  } else {
+    std::string_view w = ctx.builder.FreshName("w");
+    Push(out,
+         mk::CountedLoop(
+             t, w,
+             mk::Num(t, static_cast<double>(kLoopDeoptFallbackWarmup.AsInt())),
+             mk::Block(t, {make_call()})));
+  }
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -6110,6 +6560,14 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        "built-in predicates, conversions, and typeof guards over varied value "
        "families, consumed in branches or expressions, often optimized",
        1, kNoRequirement, GenValuePredicates},
+      {"SharedPropertyFeedback",
+       "objects with distinct maps and one shared property offset, paired with "
+       "a contrasting receiver via a helper or reassignment",
+       1, kRecursive, GenSharedPropertyFeedback},
+      {"LoopDeoptValues",
+       "short counted loop with logical and numeric ops, literal or variable "
+       "sink, and allocation or deopt site in an optimized function",
+       1, kRecursive, GenLoopDeoptValues},
   };
 }
 

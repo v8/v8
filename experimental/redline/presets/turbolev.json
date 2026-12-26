@@ -7,6 +7,7 @@
       "JitCompound": 0.5, "TurboshaftConstant": 1, "ValueRoundTrip": 1, "EqualConstruction": 0.5}}},
     "generators": {"strategy": "adaptive", "params": {"weights": {
       "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3,
-      "CalleeInlining": 3, "SharedCallee": 3, "LoopCarriedValues": 3, "TurboshaftConstantDecl": 3}}}},
+      "CalleeInlining": 3, "SharedCallee": 3, "LoopCarriedValues": 3, "TurboshaftConstantDecl": 3,
+      "SharedPropertyFeedback": 2, "LoopDeoptValues": 2, "ReturnOverride": 2}}}},
   "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "salvage.chance": 0}
 }

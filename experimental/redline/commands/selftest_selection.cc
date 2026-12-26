@@ -2437,23 +2437,27 @@ let r1 = target(g1, 4);
       return ok;
     };
     double maglev_fc = -1.0;
+    double turbofan_fc = -1.0;
     double turbolev_fc = -1.0;
     double default_fc = -1.0;
     double fuzzilli_fc = -1.0;
     std::string preset_err;
     bool presets_ok = preset_focus("maglev", &maglev_fc, &preset_err) &&
+                      preset_focus("turbofan", &turbofan_fc, &preset_err) &&
                       preset_focus("turbolev", &turbolev_fc, &preset_err) &&
                       preset_focus("default", &default_fc, &preset_err) &&
                       preset_focus("fuzzilli", &fuzzilli_fc, &preset_err) &&
-                      maglev_fc == 0.3 && turbolev_fc == 0.3 &&
-                      default_fc == 0.0 && fuzzilli_fc == 0.0;
+                      maglev_fc == 0.3 && turbofan_fc == 0.3 &&
+                      turbolev_fc == 0.3 && default_fc == 0.0 &&
+                      fuzzilli_fc == 0.0;
     checker->Check(
-        "focus: maglev and turbolev presets set focus_chain to 0.3, default "
-        "and fuzzilli keep 0.0",
+        "focus: maglev, turbofan and turbolev presets set focus_chain to 0.3, "
+        "default and fuzzilli keep 0.0",
         presets_ok,
         preset_err.empty()
-            ? StringPrintf("maglev=%g turbolev=%g default=%g fuzzilli=%g",
-                           maglev_fc, turbolev_fc, default_fc, fuzzilli_fc)
+            ? StringPrintf(
+                  "maglev=%g turbofan=%g turbolev=%g default=%g fuzzilli=%g",
+                  maglev_fc, turbofan_fc, turbolev_fc, default_fc, fuzzilli_fc)
             : preset_err);
   }
 }
@@ -3031,7 +3035,7 @@ void CheckBuiltinsAndWorkers(Checker* checker) {
   checker->Check("ClassDecl: extends WeakSet and TypedArrays", cls_ok,
                  cls_ok ? "" : "missing expected superclasses");
 
-  auto proxies = sample_gen("ProxyDecl", 80, [](GenContext& ctx) {
+  auto proxies = sample_gen("ProxyDecl", 160, [](GenContext& ctx) {
     ctx.tree()->root()->body.push_back(
         mk::Let(ctx.tree(), "h", mk::Object(ctx.tree(), {})));
     ctx.Declare("h", JsType::kObject);
@@ -5918,6 +5922,97 @@ void CheckEs2025Closures(Checker* checker) {
       "ValuePredicates: returns false when all built-in roots are shadowed",
       preds_all_shadow_ok,
       preds_all_shadow_ok ? "" : "emitted with all roots shadowed");
+  auto spf = sample("SharedPropertyFeedback", 200, 10500, &ok, &err);
+  const bool spf_ok = ok && any_has(spf, "function ld") &&
+                      any_has(spf, "const alt") && any_has(spf, "const vs") &&
+                      any_has(spf, "Object.create(null)") &&
+                      any_has(spf, "%PrepareFunctionForOptimization(") &&
+                      any_has(spf, "%OptimizeFunctionOnNextCall(") &&
+                      any_has(spf, "%OptimizeMaglevOnNextCall(");
+  checker->Check(
+      "SharedPropertyFeedback: emits shared access, contrasting receivers, and "
+      "optimization requests",
+      spf_ok,
+      spf_ok ? "" : (ok ? "missing SharedPropertyFeedback feature" : err));
+
+  auto ldv = sample("LoopDeoptValues", 200, 10800, &ok, &err);
+  const bool ldv_ok = ok && any_has(ldv, "for (let i") &&
+                      any_has(ldv, " && ") && any_has(ldv, " || ") &&
+                      any_has(ldv, " ?? ") && any_has(ldv, " << ") &&
+                      any_has(ldv, "%PrepareFunctionForOptimization(") &&
+                      any_has(ldv, "%OptimizeFunctionOnNextCall(");
+  checker->Check(
+      "LoopDeoptValues: emits counted loops, logical and shift ops, and "
+      "optimization requests",
+      ldv_ok, ldv_ok ? "" : (ok ? "missing LoopDeoptValues feature" : err));
+
+  bool new_gens_natives_ok =
+      generators->Find("SharedPropertyFeedback") != nullptr &&
+      generators->Find("LoopDeoptValues") != nullptr;
+  for (const char* name : {"SharedPropertyFeedback", "LoopDeoptValues"}) {
+    for (int i = 0; i < 80 && new_gens_natives_ok; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + 11100 + static_cast<uint64_t>(i));
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.max_depth = 0;
+      ctx.natives = false;
+      ctx.out = &tree->root()->body;
+      generators->Find(name)->Generate(ctx, ctx.out);
+      const std::string src = fast::Print(tree->root());
+      new_gens_natives_ok = src.find("%Prepare") == std::string::npos &&
+                            src.find("%Optimize") == std::string::npos &&
+                            src.find("%Deoptimize") == std::string::npos &&
+                            src.find("%Turboshaft") == std::string::npos;
+    }
+  }
+  checker->Check(
+      "SharedPropertyFeedback and LoopDeoptValues: emit no native call when "
+      "natives=false",
+      new_gens_natives_ok, new_gens_natives_ok ? "" : "found a native call");
+
+  // Synthesized helper functions must not inherit outer method `super`.
+  bool method_ctx_ok = true;
+  for (const char* name : {"SharedPropertyFeedback", "LoopDeoptValues"}) {
+    for (int i = 0; i < 80 && method_ctx_ok; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + 11250 + static_cast<uint64_t>(i));
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.syntax.in_method = true;
+      ctx.syntax.has_super_class = true;
+      ctx.max_depth = 3;
+      ctx.out = &tree->root()->body;
+      generators->Find(name)->Generate(ctx, ctx.out);
+      for (const fast::Statement* st : tree->root()->body) {
+        if (!st->Is<fast::FunctionDeclaration>()) {
+          continue;
+        }
+        const std::string src = fast::Print(st);
+        if (src.find("super.") != std::string::npos ||
+            src.find("super[") != std::string::npos ||
+            src.find("super(") != std::string::npos) {
+          method_ctx_ok = false;
+          break;
+        }
+      }
+    }
+  }
+  checker->Check(
+      "SharedPropertyFeedback and LoopDeoptValues: do not leak outer method "
+      "context into synthesized functions",
+      method_ctx_ok, method_ctx_ok ? "" : "found super in function");
+
+  auto ro = sample("ReturnOverride", 200, 11400, &ok, &err);
+  const bool ro_ok = ok && any_has(ro, "function mk") &&
+                     any_has(ro, "return class extends ") &&
+                     any_has(ro, ".prototype") && any_has(ro, "Symbol()");
+  checker->Check(
+      "ReturnOverride: emits factory classes, computed keys, and prototype "
+      "receivers",
+      ro_ok, ro_ok ? "" : (ok ? "missing ReturnOverride feature" : err));
 
   auto cfn = sample("ConstructorFunction", 80, 10100, &ok, &err);
   const bool cfn_ok = ok && any_has(cfn, "this?.constructor || Object");

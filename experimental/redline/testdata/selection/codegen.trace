@@ -1,1000 +1,1000 @@
 0	inserted Construct+SerializerRoundTrip
 1	inserted BuiltinCall+PropertyStore+FloatDecl
-2	noop
-3	inserted SharedCallee+ForIn
-4	inserted PrototypeMethodCall
-5	inserted BinaryOp
-6	inserted FreezeSeal
-7	inserted FunctionDecl
-8	inserted BuiltinInstanceDecl+ConstructorFunction+MapSetOps
-9	inserted ForIn+FunctionDecl+Recursion
-10	inserted ValuePredicates
+2	inserted MethodCall
+3	inserted member ClassMember
+4	inserted ResizableBuffer
+5	inserted GeneratorIterate+BuiltinCall+TryCatch
+6	inserted WorkerSpawn
+7	inserted ComputedDecl
+8	inserted IfElse+GcNative
+9	inserted MapTransitionFocus
+10	inserted UninitializedDecl
 11	inserted member ClassMember
-12	inserted CalleeInlining
-13	inserted UnboundMethodCall+LabeledBlock+ArrayDecl
-14	inserted NumberChain+IntegerDecl
-15	noop
-16	noop
-17	inserted PromiseThen
-18	inserted DestructuringAssign
-19	inserted BuiltinCall
-20	inserted member ClassMember
-21	inserted ArrayDecl+BooleanDecl
-22	inserted WorkerSpawn
-23	inserted PropertyLoad+FloatDecl
-24	inserted StringReprOps+IntegerDecl
-25	inserted BuiltinCall
-26	inserted AsyncDisposableDecl+ShapeChange
-27	inserted member LiteralMember
-28	inserted member LiteralMember
-29	inserted ElementLoad
-30	inserted PropertyStore
-31	inserted MethodCall+NativeCall+BuiltinInstanceDecl
-32	inserted FrozenArrayOps+OsrLoop
-33	inserted ManyProperties+Throw+OsrLoop
-34	inserted BinaryOp+ForOfUsing
-35	inserted JitOptimize+FloatDecl+IfElse
-36	inserted HostObjectDecl+TryFinally
-37	inserted member LiteralMember
-38	noop
-39	inserted JitOptimize+Assignment+CpuProfiler
-40	inserted member LiteralMember
-41	inserted MethodCall+TemplateDecl
-42	inserted GcNative+BuiltinCall+NativeCall
-43	inserted CountedLoop+StringReprOps+ConstructorFunctionDecl
-44	inserted HotLoop
-45	noop
-46	inserted Compare+FunctionCall+JitOptimize
-47	inserted Assignment+RealmEval
-48	inserted UninitializedDecl+ElementStore+UninitializedDecl
-49	inserted member LiteralMember
-50	inserted Assignment+ClassDecl+MethodCall
-51	inserted MapSetOps
-52	inserted ElementLoad
-53	inserted ShapeChange+ReturnOverride+MethodCall
-54	inserted ElementsKind+ForIn+SharedNameDecl
-55	inserted UninitializedDecl
-56	inserted Iife+IntegerDecl+ObjectDecl
-57	inserted PromiseOps
+12	inserted FunctionDecl
+13	inserted PrototypeSet+GeneratorIterate+FloatDecl
+14	inserted TypeCheck+IfElse+TypeCheck
+15	inserted BuiltinInstanceDecl+PromiseOps
+16	inserted ShapeChange+PropertyLoad
+17	inserted member ClassMember
+18	inserted ElementStore+ArrayDecl+ComputedDecl
+19	inserted member ClassMember
+20	inserted LabeledLoops+PropertyStore+FunctionCall
+21	inserted member LiteralMember
+22	inserted NumberChain+ConstructorFunction+PromiseThen
+23	inserted TypedArrayOps+LiteralFactory+ValueOfOverride
+24	inserted Iife+PromiseThen
+25	inserted CpuProfiler+IntlOps
+26	inserted SpecialValueDecl
+27	inserted PropertyStore+ForOf+NullishDecl
+28	inserted AsyncDisposableDecl+Deopt
+29	inserted GeneratorIterate+ResizableBufferDecl+TypedArrayOps
+30	inserted FunctionCall+DefineProperty+ArrowStore
+31	inserted member ClassMember
+32	inserted FunctionCall+RealmEval
+33	inserted RegExpDecl+BuiltinInstanceDecl+ArrayDecl
+34	inserted JitTricky+JitOptimize+FunctionCall
+35	inserted UnaryOp
+36	inserted ElementLoad
+37	inserted Recursion+TurboshaftConstantDecl+EvalCode
+38	inserted WrapperChain+NumberChain+SymbolHook
+39	inserted BinaryOp+ConstructorFunctionDecl+BigIntDecl
+40	inserted Closure+FunctionCall+UnaryOp
+41	inserted CountedLoop
+42	noop
+43	inserted MethodCall+ProxyDecl
+44	inserted member LiteralMember
+45	inserted ReturnOverride
+46	inserted SymbolHook
+47	inserted SharedPropertyFeedback
+48	inserted BinaryOp
+49	inserted Construct+ProxyDecl+ComputedDecl
+50	inserted PropertyStore
+51	inserted ArrayDecl+BuiltinInstanceDecl
+52	inserted member LiteralMember
+53	inserted PromiseThen
+54	inserted member ClassMember
+55	inserted member LiteralMember
+56	inserted Imitation
+57	inserted member ClassMember
 58	inserted member LiteralMember
-59	inserted NativeCall
-60	inserted member ClassMember
-61	inserted SpecialValueDecl
-62	inserted PrototypeSet
-63	inserted member ClassMember
-64	inserted Switch+ArrayDecl
-65	noop
-66	inserted Eval+TypedArrayOps+IfElse
-67	inserted member LiteralMember
-68	inserted ArrowStore+FloatDecl
-69	inserted LoopCarriedValues
-70	inserted ObjectDecl+CalleeInlining
-71	inserted FloatDecl+Closure
-72	inserted TemporalOps
-73	inserted ElementsKind+BuiltinReassign
-74	inserted MapSetOps+JitOptimize+IfElse
-75	inserted FunctionDecl+HotLoop
-76	inserted Assignment
-77	inserted member LiteralMember
-78	inserted TypeCheck
-79	inserted LiteralFactory+PropertyDelete+NumberChain
-80	inserted FloatDecl
-81	inserted Imitation
-82	inserted ElementsKind+LazyDeopt+LiteralFactory
-83	inserted member LiteralMember
-84	inserted CpuProfiler+BuiltinInstanceDecl
-85	inserted ArrayDecl+ResizableBuffer+ArrayDecl
-86	inserted CountedLoop
-87	inserted TryCatch
-88	inserted CountedLoop+ElementLoad
-89	inserted IfElse+ElementLoad+ArrayDecl
-90	inserted Compare+BuiltinCall+LazyDeopt
-91	inserted ClassDecl+ElementsKind
-92	inserted ForIn
-93	inserted ManyProperties
-94	inserted CalleeInlining+FunctionCall+LoopCarriedValues
-95	inserted ForOf+DestructuringAssign+ProxyDecl
-96	inserted SuperAccess+ElementStore+TypedArrayDecl
-97	inserted ReturnOverride+ArrowDecl+MethodCall
-98	inserted FunctionDecl
-99	inserted UnaryOp+TypeCheck
-100	inserted SymbolDecl
-101	inserted WhileLoop+ReturnOverride+UsingDecl
-102	inserted TypedArrayOps+Closure+ObjectFlow
-103	inserted ComputedDecl+NumberChain+IntegerDecl
-104	inserted member ClassMember
-105	inserted Construct+ForOf+ClassDecl
-106	inserted SharedNameDecl+PropertyStore
-107	inserted member ClassMember
-108	inserted FunctionCall+JitOptimize+UnaryOp
-109	inserted member LiteralMember
-110	inserted ArrayDecl
-111	inserted ComplexForLoop+ResizableBufferDecl+TemporalOps
-112	inserted ConstructorFunctionDecl
-113	inserted BinaryOp+AsyncIife
-114	inserted SharedNameDecl+Construct+Imitation
-115	inserted UnaryOp+BinaryOp+Assignment
-116	inserted ComputedDecl+Assignment+JitOptimize
-117	inserted SharedCallee
-118	inserted UnaryOp
-119	inserted member ClassMember
-120	inserted ElementStore
-121	inserted ConstructDecl
-122	inserted member ClassMember
-123	inserted FreezeSeal+LoopCarriedValues
+59	inserted ArrowDecl+NullishDecl+FunctionDecl
+60	inserted NativeCall
+61	inserted member ClassMember
+62	inserted Deopt+Recursion
+63	inserted StringDecl+PrototypeSet+ArrowStore
+64	inserted SharedCallee+ConstructorFunction+PropertyStore
+65	inserted LazyDeopt+UninitializedDecl
+66	inserted StringDecl+KeyedIc
+67	inserted member ClassMember
+68	inserted IfElse+IteratorChain+ArrayDecl
+69	inserted member ClassMember
+70	inserted JitTricky+DisposableStackOps
+71	inserted DynamicFunctionTransition+ManyProperties
+72	inserted member ClassMember
+73	inserted ObjectDecl
+74	inserted DefineProperty+PropertyStore+RegExpDecl
+75	inserted PrototypeMethodCall+FunctionDecl+SerializerRoundTrip
+76	inserted member ClassMember
+77	inserted PromiseOps
+78	noop
+79	inserted ArrowStore
+80	inserted LazyDeopt+SuperAccess
+81	inserted MapSetOps+KeyedIc
+82	inserted member ClassMember
+83	inserted Compare+DynamicFunctionTransition+BinaryOp
+84	inserted IntegerDecl
+85	inserted Assignment+LiteralFactory
+86	inserted Imitation+ArrayDecl
+87	inserted BuiltinOverwrite+ReturnOverride+AsyncDisposableDecl
+88	inserted member ClassMember
+89	inserted member LiteralMember
+90	inserted member ClassMember
+91	inserted IntegerDecl
+92	inserted ElementStore
+93	inserted DefineProperty+PrototypeMethodCall
+94	inserted IntegerDecl+MethodCall+JitOptimize
+95	inserted DefineProperty+LiteralFactory+Update
+96	inserted CrossContextPrivateStore+UnboundMethodCall+ResizableBufferDecl
+97	inserted Compare+BinaryOp+JsonRoundTrip
+98	inserted ReturnOverride
+99	inserted TemporalOps
+100	inserted ValuePredicates+LabeledBlock
+101	inserted member LiteralMember
+102	inserted member LiteralMember
+103	inserted member LiteralMember
+104	inserted MethodCall+PropertyLoad+ReturnOverride
+105	inserted FloatDecl+ArrowStore
+106	inserted member ClassMember
+107	inserted CountedLoop+ForOf
+108	inserted member ClassMember
+109	inserted SymbolDecl+ShapeChange+LabeledLoops
+110	inserted Update+JitOptimize+DisposableDecl
+111	inserted UninitializedDecl
+112	inserted member ClassMember
+113	inserted member ClassMember
+114	inserted CalleeInlining+BooleanDecl
+115	inserted BinaryOp
+116	inserted member LiteralMember
+117	inserted LazyDeopt
+118	inserted DisposableStackOps
+119	inserted StringReprOps+Recursion
+120	inserted PropertyLoad+DisposableStackOps
+121	inserted MethodCall
+122	inserted member LiteralMember
+123	inserted BinaryOp+CountedLoop
 124	inserted member ClassMember
-125	inserted ArrowDecl
-126	inserted member ClassMember
-127	inserted MethodCall+ValueOfOverride
-128	inserted TypedArrayOps
-129	inserted ConstructorFunction
-130	inserted FunctionDecl+ArrayDecl+IntegerDecl
-131	inserted member LiteralMember
-132	inserted ProxyDecl
-133	inserted MethodCall+ClassDecl+TemporalOps
-134	inserted Assignment
-135	inserted Imitation
-136	inserted GeneratorIterate
-137	inserted member LiteralMember
-138	inserted IntegerDecl+ForOf+Closure
-139	inserted LiteralFactory+Construct+ResizableBuffer
-140	inserted FunctionCall+ArrayDecl
-141	inserted ElementLoad+CpuProfiler
-142	inserted member ClassMember
-143	inserted PropertyStore
-144	inserted member ClassMember
-145	inserted ObjectFlow
-146	inserted IfElse
-147	inserted member ClassMember
-148	inserted JitOptimize
-149	inserted ElementLoad
-150	inserted OsrLoop
-151	inserted PropertyLoad
-152	inserted NativeCall+ClassDecl+ManyProperties
-153	inserted member ClassMember
-154	inserted FunctionDecl
-155	inserted Assignment
-156	noop
-157	inserted member ClassMember
-158	inserted BigIntDecl+BinaryOp+LiteralFactory
-159	inserted Destructuring+NativeCall
-160	inserted BinaryOp+StringOps
-161	inserted TemplateDecl
-162	inserted ComputedDecl+ArrayDecl+LabeledLoops
-163	inserted Destructuring
-164	inserted JitOptimize+ArrowStore+IntegerDecl
-165	inserted PrototypeSet
-166	inserted BuiltinCall
-167	inserted TryFinally+SuperAccess
-168	inserted JitOptimize+ObjectDecl
-169	inserted PrototypeMethodCall+Throw+DestructuringAssign
-170	inserted PropertyStore+ForOfPattern
-171	inserted MethodCall
-172	inserted MethodCall
-173	inserted RegExpDecl
-174	inserted member ClassMember
-175	noop
-176	inserted ValueOfOverride+ComputedDecl
-177	inserted BuiltinOverwrite
-178	inserted member ClassMember
-179	inserted ArrowStore
-180	inserted Deopt+Assignment
-181	inserted IntlOps+ArrayDecl+CalleeInlining
-182	inserted member ClassMember
-183	inserted BinaryOp
-184	inserted BuiltinInstanceDecl+ForOf+UnaryOp
-185	inserted Construct
-186	noop
-187	inserted member LiteralMember
-188	inserted member ClassMember
-189	inserted ObjectFlow+CrossContextPrivateStore+ValuePredicates
-190	inserted member LiteralMember
-191	inserted SpreadCall
-192	inserted PrototypeMethodCall+PromiseThen
-193	inserted Switch+FunctionDecl
-194	inserted CountedLoop+HostObjectDecl
-195	inserted ClassDecl+StringDecl+ResizableBuffer
-196	inserted DefineProperty
-197	inserted Return+SuperAccess+ForIn
-198	inserted member ClassMember
-199	inserted ConstructorFunction+SymbolDecl+ArrayDecl
-200	inserted TryCatch
-201	inserted AsyncIife+ValuePredicates
-202	inserted ArrayDecl+PromiseOps
-203	inserted ProxyDecl+With+JitOptimize
-204	inserted TypeCheck+HostObjectDecl
-205	inserted DestructuringAssign
-206	inserted ForOfUsing+ElementsKind+JitOptimize
-207	noop
-208	inserted BinaryOp
-209	inserted Deopt
-210	inserted StringDecl
-211	inserted ForOfUsing
-212	inserted GeneratorIterate
-213	inserted ThisUse+DisposableDecl
-214	inserted MethodCall
-215	inserted CountedLoop
-216	inserted TemporalOps+ManyProperties+Assignment
-217	inserted JitOptimize+ObjectDecl+TemporalOps
-218	inserted member LiteralMember
-219	inserted member LiteralMember
-220	inserted RegExpDecl
-221	inserted ComputedDecl+IntegerDecl+UnaryOp
-222	inserted SpreadCall
-223	inserted MapSetOps+BinaryOp+TemporalOps
-224	inserted TypeCheck+OsrLoop+StringOps
-225	inserted ArrayDecl+ElementsKind+Destructuring
-226	inserted FunctionCall+CountedLoop+GeneratorIterate
-227	inserted ArrowDecl+ArrowDecl+ForOfUsing
-228	inserted ArrayDecl+JitTricky
-229	inserted ElementStore+Assignment
-230	inserted member ClassMember
-231	inserted member ClassMember
-232	inserted IntegerDecl+OsrLoop+TemporalOps
-233	inserted Return
-234	inserted ComputedDecl
-235	inserted IteratorChain+JitOptimize+DefineProperty
-236	inserted ReturnOverride
-237	inserted TryFinally+SpecialValueDecl
-238	inserted BinaryOp
-239	inserted PropertyStore+StringDecl+TryFinally
-240	inserted SerializerRoundTrip+TryCatch+BinaryOp
-241	inserted member LiteralMember
-242	inserted BinaryOp+StringOps+BinaryOp
-243	noop
-244	inserted Return
-245	inserted BuiltinCall+StringOps+ElementsKind
-246	inserted ThisUse+UnboundMethodCall+CountedLoop
-247	inserted member LiteralMember
-248	inserted FunctionDecl
-249	inserted ForIn+PropertyStore+JitOptimize
-250	noop
-251	inserted member LiteralMember
-252	inserted member ClassMember
-253	inserted MethodCall+TryCatch
-254	inserted member ClassMember
-255	inserted AsyncIife+CountedLoop+PropertyLoad
-256	inserted ForOfPattern+BinaryOp
-257	inserted ResizableBuffer+ForOfUsing+SpecialValueDecl
-258	inserted UsingDecl+PrototypeMethodCall
-259	inserted LoopCarriedValues+ComputedDecl+TypeCheck
-260	inserted VerifyType+TurboshaftConstantDecl+TryCatch
-261	inserted Assignment
-262	inserted Recursion+Deopt+ResizableBufferDecl
-263	inserted FunctionDecl
-264	inserted ElementStore+NumberChain+NumberChain
-265	inserted DestructuringAssign+Assignment+CountedLoop
-266	inserted Construct
-267	inserted ValueOfOverride
-268	inserted ClassDecl+ComputedDecl+ElementLoad
-269	inserted ProtoAssignSeq
-270	inserted member LiteralMember
-271	inserted ArrowDecl
-272	inserted BuiltinOverwrite+ElementLoad
-273	inserted JitOptimize+BinaryOp+IterableDecl
-274	inserted IfElse+PropertyStore
-275	inserted StringReprOps+ComplexForLoop+BinaryOp
-276	inserted Return+ComputedDecl
-277	inserted member LiteralMember
-278	noop
-279	inserted StringDecl
-280	inserted BuiltinInstanceDecl
-281	inserted JitOptimize
-282	inserted SymbolDecl+MethodCall
-283	noop
-284	inserted NumberChain+BuiltinInstanceDecl
+125	inserted member LiteralMember
+126	inserted ForIn+ConstructDecl
+127	inserted NativeCall
+128	noop
+129	inserted PropertyStore+WrapperChain
+130	inserted DefineProperty+ClassDecl+With
+131	inserted TryCatch+ElementLoad
+132	inserted member ClassMember
+133	inserted IfElse
+134	inserted DisposableStackOps
+135	inserted ProxyDecl+IntegerDecl+Assignment
+136	inserted member LiteralMember
+137	inserted member ClassMember
+138	inserted member LiteralMember
+139	inserted Construct
+140	inserted BuiltinInstanceDecl
+141	inserted ArrayDecl
+142	inserted member LiteralMember
+143	inserted BuiltinCall
+144	inserted Destructuring+FunctionCall+ReturnOverride
+145	inserted FloatDecl
+146	inserted Recursion+ArrayDecl+FreezeSeal
+147	noop
+148	inserted ConstructorFunctionDecl
+149	inserted member LiteralMember
+150	inserted Eval+BinaryOp+TypeCheck
+151	noop
+152	inserted ConstructDecl
+153	inserted SharedPropertyFeedback+JitBaseline
+154	inserted FunctionCall
+155	inserted member ClassMember
+156	inserted WrapperChain+StringReprOps+ResizableBuffer
+157	inserted member LiteralMember
+158	inserted member ClassMember
+159	inserted member ClassMember
+160	inserted FunctionDecl+ValueOfOverride
+161	inserted AsyncDisposableDecl+SymbolHook+WhileLoop
+162	inserted ComputedDecl+NumberChain+ProxyDecl
+163	inserted member ClassMember
+164	inserted ForOfUsing+UnaryOp
+165	noop
+166	inserted IntegerDecl+TemporalOps+PropertyLoad
+167	inserted PropertyStore+JitOptimize
+168	inserted FunctionDecl+BuiltinInstanceDecl+SpecialValueDecl
+169	inserted SpecialValueDecl+ComplexForLoop
+170	inserted member LiteralMember
+171	inserted LiteralFactory+UsingDecl+Imitation
+172	inserted IfElse
+173	inserted CrossContextPrivateStore+UnboundMethodCall+FrozenArrayOps
+174	inserted StringOps+Update+IterableDecl
+175	inserted NativeCall
+176	inserted OsrLoop
+177	inserted StringDecl
+178	inserted HomomorphicFeedback
+179	inserted FunctionCall+Construct+Iife
+180	inserted StringReprOps
+181	noop
+182	inserted Assignment+Imitation
+183	inserted Iteration
+184	inserted BuiltinCall
+185	inserted member ClassMember
+186	inserted DisposableDecl
+187	inserted Return
+188	inserted ForOf+ArrayDecl
+189	inserted ElementLoad
+190	inserted UnaryOp+HomomorphicFeedback+JsonRoundTrip
+191	inserted DynamicFunctionTransition+PrototypeSet
+192	inserted AsyncDisposableDecl
+193	inserted member ClassMember
+194	inserted ComplexForLoop
+195	inserted ElementsKind+FunctionDecl+ArrowDecl
+196	inserted member ClassMember
+197	inserted member LiteralMember
+198	inserted BuiltinCall+CalleeInlining+FunctionCall
+199	inserted member LiteralMember
+200	inserted ComputedDecl+SharedNameDecl+LoopCarriedValues
+201	inserted ReturnOverride
+202	inserted ConstructorFunction+ArrayDecl
+203	inserted SharedCallee+TurboshaftConstantDecl
+204	inserted MethodCall+ConstructorFunction+ElementsKind
+205	inserted IfElse+PropertyLoad
+206	inserted ConstructorFunctionDecl
+207	inserted Compare
+208	inserted Assignment+ComplexForLoop
+209	inserted GcNative+FunctionDecl
+210	inserted Iteration+TypedArrayOps+PropertyLoad
+211	inserted ConstructDecl
+212	inserted SerializerRoundTrip+ManyProperties+ConstructDecl
+213	inserted member LiteralMember
+214	inserted ShapeChange+CountedLoop
+215	inserted JitOptimize+IntlOps+DestructuringAssign
+216	inserted AsyncDisposableDecl
+217	inserted SymbolHook
+218	inserted FunctionCall+WrapperChain+ShapeChange
+219	inserted ForOf+BooleanDecl
+220	inserted member ClassMember
+221	inserted ConstructorFunction
+222	inserted MethodCall
+223	inserted TypedArrayDecl+ForOfUsing+IfElse
+224	inserted ConstructorFunctionDecl+JitOptimize
+225	inserted DestructuringAssign+IfElse+StringReprOps
+226	inserted CalleeInlining
+227	inserted CountedLoop
+228	inserted IfElse+FloatDecl+NumberChain
+229	inserted StringDecl+AsyncIife
+230	inserted FloatDecl
+231	inserted BinaryOp+DisposableStackOps
+232	inserted FunctionCall+CountedLoop+AsyncDisposableDecl
+233	inserted member LiteralMember
+234	inserted ShapeChange+LoopCarriedValues+RealmEval
+235	inserted ManyProperties+Iteration+DefineProperty
+236	inserted Return
+237	inserted TypedArrayOps+Imitation+BuiltinInstanceDecl
+238	inserted IfElse
+239	inserted Assignment+Return+Compare
+240	inserted SymbolHook+TurboshaftConstantDecl
+241	inserted member ClassMember
+242	inserted TemplateDecl
+243	inserted ClassDecl+ElementsKind
+244	inserted member ClassMember
+245	inserted NumberChain
+246	inserted Gc
+247	inserted FreezeSeal
+248	inserted NewTargetExpr+ElementStore
+249	inserted member LiteralMember
+250	inserted UninitializedDecl+StringDecl
+251	inserted ArrowDecl+ForIn
+252	inserted member LiteralMember
+253	inserted member LiteralMember
+254	inserted member LiteralMember
+255	inserted ShapeChange+ArrayDecl
+256	inserted TurboshaftConstantDecl+IteratorChain+LazyDeopt
+257	inserted ElementLoad+BuiltinCall+PrototypeMethodCall
+258	inserted MethodCall+IntlOps+PrototypeMethodCall
+259	inserted BuiltinCall+ResizableBufferDecl
+260	inserted TurboshaftConstantDecl
+261	inserted NativeCall
+262	inserted StringDecl+SymbolHook+LoopCarriedValues
+263	inserted ElementsKind
+264	inserted ConstructorFunctionDecl
+265	inserted BooleanDecl
+266	inserted member ClassMember
+267	inserted Closure+ComputedDecl+SpecialValueDecl
+268	inserted member LiteralMember
+269	inserted NumberChain
+270	inserted WhileLoop+PromiseOps+FreezeSeal
+271	inserted member LiteralMember
+272	inserted member ClassMember
+273	inserted ValueOfOverride
+274	inserted DynamicFunctionTransition+FloatDecl+Throw
+275	inserted NumberChain
+276	inserted UnboundMethodCall
+277	inserted LabeledBlock
+278	inserted ConstructorFunction+ClassDecl
+279	noop
+280	inserted member ClassMember
+281	inserted NumberChain
+282	inserted IteratorChain
+283	inserted PropertyDelete
+284	inserted MethodCall+TemplateDecl
 285	inserted member ClassMember
-286	inserted Imitation
-287	inserted Construct
-288	inserted ThisUse
-289	inserted member ClassMember
-290	inserted CrossContextPrivateStore+MethodCall+FunctionDecl
-291	inserted member ClassMember
-292	inserted BinaryOp+Iteration
-293	inserted ClassDecl+ComputedDecl+FreezeSeal
-294	inserted member ClassMember
-295	inserted DisposableDecl
-296	inserted IfElse+FunctionDecl+ManyProperties
-297	inserted member LiteralMember
-298	inserted UsingDecl
-299	inserted BooleanDecl+ComputedDecl+SerializerRoundTrip
+286	inserted PromiseThen+TypeCheck
+287	inserted TemporalOps
+288	inserted ObjectDecl
+289	inserted ClassDecl
+290	inserted PrototypeSet+DisposableStackOps
+291	inserted LiteralFactory
+292	inserted ForOfPattern+Imitation+PropertyLoad
+293	inserted ElementStore+NumberChain
+294	inserted TryCatch+ForOfUsing+RegExpDecl
+295	inserted TryFinally+DefineProperty
+296	inserted LoopCarriedValues+TryCatch
+297	inserted Compare+ConstructorFunctionDecl+ClassDecl
+298	inserted MethodCall
+299	inserted DisposableDecl+TypeCheck+SerializerRoundTrip
 300	inserted member ClassMember
-301	inserted KeyedIc+MethodCall
-302	inserted IfElse
-303	inserted IfElse+LiteralFactory+Return
-304	inserted BigIntDecl
-305	inserted Compare
-306	inserted FunctionCall+ForIn+TemporalOps
-307	inserted member ClassMember
-308	inserted member ClassMember
-309	inserted PropertyStore
-310	inserted DisposableDecl
-311	inserted FunctionCall+MethodCall
-312	inserted ObjectFlow
-313	inserted member ClassMember
-314	inserted PropertyLoad
-315	inserted ArrayDecl+UnaryOp
-316	inserted member ClassMember
-317	inserted member ClassMember
-318	inserted ConstructDecl
-319	inserted Assignment
-320	inserted AsyncIife+ElementsKind
-321	inserted member ClassMember
+301	inserted ComputedDecl
+302	inserted Deopt
+303	inserted DefineProperty
+304	inserted ArrayDecl+Update+BuiltinInstanceDecl
+305	inserted LazyDeopt
+306	inserted member ClassMember
+307	inserted BuiltinCall+CountedLoop+StringDecl
+308	inserted SharedPropertyFeedback+CpuProfiler+ArrayDecl
+309	inserted ArrowDecl+FunctionDecl+LabeledLoops
+310	inserted member ClassMember
+311	inserted SharedCallee+FunctionDecl
+312	inserted ProxyDecl+Compare
+313	inserted PrototypeMethodCall+Assignment
+314	inserted member ClassMember
+315	noop
+316	inserted NullishDecl+ResizableBufferDecl+ClassDecl
+317	inserted BinaryOp
+318	inserted member ClassMember
+319	inserted ProtoAssignSeq
+320	inserted NativeCall
+321	inserted ComputedDecl
 322	inserted member ClassMember
-323	inserted BinaryOp+MapSetOps+ObjectDecl
-324	inserted JitOptimize
-325	inserted member ClassMember
-326	inserted NumberChain
-327	inserted MethodCall+FunctionDecl+PrototypeMethodCall
-328	inserted CalleeInlining
-329	inserted FunctionDecl+PropertyLoad+DisposableDecl
-330	inserted Switch+OsrLoop+SymbolHook
-331	inserted BinaryOp+ManyProperties
-332	inserted Switch+UsingDecl+MethodCall
-333	inserted member ClassMember
-334	inserted SuperAccess+ObjectFlow+LoopCarriedValues
-335	inserted NativeCall+BuiltinInstanceDecl
-336	inserted member ClassMember
-337	inserted FunctionCall
-338	inserted ShapeChange
-339	inserted LazyDeopt
-340	inserted TurboshaftConstantDecl+UnaryOp+UsingDecl
-341	inserted ShapeChange+ResizableBufferDecl
-342	inserted ComplexForLoop+MapTransitionFocus+WhileLoop
-343	inserted KeyedIc+PrototypeMethodCall+ArrayDecl
-344	inserted member ClassMember
-345	inserted CrossContextPrivateStore+CrossContextPrivateStore
-346	inserted Imitation
-347	inserted ValueOfOverride+IfElse
-348	inserted member ClassMember
-349	inserted ArrayDecl+ResizableBuffer+FloatDecl
-350	inserted TurboshaftConstantDecl+ElementsKind+ElementLoad
-351	inserted member LiteralMember
-352	inserted Compare
-353	inserted NativeCall
-354	inserted UnaryOp+UnboundMethodCall
-355	inserted ArrowStore+EvalCode
-356	inserted member ClassMember
-357	inserted RawThrow
-358	inserted LazyDeopt+StringOps+LabeledBlock
-359	inserted PropertyStore
-360	inserted ForIn+Update
-361	inserted FrozenArrayOps+NativeCall
+323	inserted ForOfPattern+MethodCall
+324	inserted member ClassMember
+325	inserted CrossContextPrivateStore+ForOfPattern+JitOptimize
+326	inserted GeneratorIterate+Iteration+SerializerRoundTrip
+327	inserted Throw
+328	inserted DisposableDecl+ArrayDecl+ConstructDecl
+329	inserted PromiseOps
+330	inserted ComputedDecl
+331	inserted member ClassMember
+332	inserted UninitializedDecl+IntegerDecl+ArrayDecl
+333	inserted Iteration
+334	inserted NativeCall+SpecialValueDecl
+335	inserted AsyncIife
+336	inserted FunctionDecl+PropertyStore+ForOfUsing
+337	inserted TryCatch+ElementsKind
+338	inserted member LiteralMember
+339	inserted member ClassMember
+340	inserted Closure
+341	inserted CountedLoop+BinaryOp+BinaryOp
+342	inserted CountedLoop
+343	inserted ProxyDecl
+344	inserted IntegerDecl
+345	inserted LabeledLoops
+346	inserted ElementsKind+SuperAccess+NullishDecl
+347	inserted ConstructDecl
+348	inserted IfElse+UninitializedDecl
+349	inserted Assignment
+350	inserted member ClassMember
+351	inserted BinaryOp+TryFinally+FunctionDecl
+352	inserted DisposableDecl
+353	inserted UnboundMethodCall+VerifyType+PropertyStore
+354	inserted member ClassMember
+355	inserted ForOf
+356	inserted PropertyLoad
+357	inserted member LiteralMember
+358	inserted member LiteralMember
+359	inserted RegExpDecl
+360	inserted PropertyLoad+CalleeInlining+JitBaseline
+361	inserted StringOps
 362	inserted member ClassMember
-363	inserted member ClassMember
-364	inserted BinaryOp
-365	inserted UnaryOp+NumberChain+JitOptimize
-366	inserted ComputedDecl+Imitation
-367	inserted BinaryOp
-368	inserted PromiseOps
-369	inserted PromiseOps
+363	inserted HotLoop+Switch
+364	inserted ConstructDecl
+365	inserted BuiltinInstanceDecl+LabeledBlock+DefineProperty
+366	inserted member ClassMember
+367	inserted member LiteralMember
+368	inserted ElementsKind+ShapeChange
+369	inserted Assignment
 370	inserted member ClassMember
-371	inserted RealmEval
-372	inserted member ClassMember
-373	inserted ConstructorFunction+CrossContextPrivateStore
-374	inserted IfElse+Destructuring+ElementStore
-375	inserted PropertyDelete+Iteration+SymbolDecl
-376	inserted FloatDecl
-377	inserted member LiteralMember
-378	inserted DynamicFunctionTransition+ReturnOverride
-379	inserted BuiltinCall
-380	inserted SpecialValueDecl+Update
-381	inserted TryFinally+BuiltinCall+Throw
-382	inserted Update+FreezeSeal+BinaryOp
-383	inserted SpecialValueDecl+JitOptimize
-384	inserted ForOfPattern
-385	inserted TryCatch+JsonRoundTrip+Iteration
-386	inserted UnaryOp+Iife+Construct
-387	inserted BuiltinCall+NumberChain+ObjectDecl
+371	inserted member ClassMember
+372	inserted member LiteralMember
+373	inserted ForIn+ValuePredicates+PrototypeSet
+374	inserted ObjectDecl+FunctionDecl
+375	inserted ComputedDecl
+376	inserted BooleanDecl+FunctionDecl
+377	inserted LoopDeoptValues+FastApiCall
+378	inserted ComputedDecl
+379	inserted StringOps
+380	inserted member ClassMember
+381	inserted TypedArrayDecl+SymbolHook
+382	inserted member LiteralMember
+383	inserted MethodCall+MapSetOps+ArrayDecl
+384	inserted DefineProperty
+385	inserted ForOf+Destructuring
+386	inserted ForOf
+387	inserted TryCatch
 388	inserted member LiteralMember
-389	inserted member ClassMember
-390	inserted member ClassMember
-391	inserted IfElse+SharedCallee
-392	inserted member LiteralMember
-393	inserted Assignment
-394	inserted Destructuring
-395	inserted SharedNameDecl
-396	inserted ArrowDecl
-397	inserted DynamicFunctionTransition+StringDecl
-398	inserted PropertyStore
-399	inserted NumberChain
-400	inserted DefineProperty
-401	inserted member ClassMember
-402	inserted UnaryOp+Return+ForOf
-403	inserted SharedCallee+Imitation+Closure
-404	inserted LoopCarriedValues+TemplateDecl
-405	inserted FunctionCall+Construct+Update
-406	inserted ObjectDecl+ClassDecl+BuiltinCall
-407	inserted Deopt+SymbolHook
-408	inserted Imitation
-409	inserted MethodCall
-410	inserted ConstructDecl
-411	inserted FunctionDecl+StringOps
+389	inserted FunctionCall
+390	inserted member LiteralMember
+391	inserted member ClassMember
+392	inserted member ClassMember
+393	inserted BuiltinCall+UnaryOp
+394	inserted PromiseThen+Gc+UnboundMethodCall
+395	inserted member ClassMember
+396	inserted member LiteralMember
+397	inserted ElementStore+UnaryOp
+398	inserted ResizableBufferDecl+Construct+BinaryOp
+399	inserted DestructuringAssign
+400	inserted ComplexForLoop
+401	inserted ComputedDecl+Destructuring+BooleanDecl
+402	inserted BinaryOp
+403	inserted TemporalOps
+404	inserted MethodCall+BinaryOp
+405	inserted RegExpPaths+ForOf+TypedArrayOps
+406	inserted Iife+SharedPropertyFeedback+BuiltinReassign
+407	inserted JitOptimize+FunctionCall
+408	inserted ObjectFlow
+409	inserted CrossContextPrivateStore+StringReprOps
+410	inserted CountedLoop
+411	inserted TypedArrayOps
 412	inserted member ClassMember
-413	inserted ShapeChange+BinaryOp+WrapperChain
-414	inserted FloatDecl
-415	inserted member ClassMember
-416	inserted MethodCall
-417	inserted FunctionCall+ValuePredicates+Closure
-418	inserted ConstructorFunctionDecl+NumberChain
-419	inserted member LiteralMember
-420	inserted StringDecl+AsyncIife
-421	inserted BigIntDecl+UnaryOp+IteratorChain
-422	noop
+413	inserted ObjectDecl+ObjectDecl+Update
+414	inserted Deopt+IntlOps+MethodCall
+415	inserted TypeCheck+TypeCheck
+416	inserted BinaryOp
+417	inserted JitTricky
+418	inserted member ClassMember
+419	inserted member ClassMember
+420	inserted PromiseOps+Assignment+UnaryOp
+421	inserted PromiseOps+Update
+422	inserted member LiteralMember
 423	inserted member LiteralMember
-424	inserted ElementLoad+ComputedDecl
-425	inserted member ClassMember
-426	inserted Compare+Update
-427	inserted StringDecl+ElementLoad+FunctionDecl
-428	inserted BuiltinInstanceDecl
-429	inserted NativeCall+Gc+WhileLoop
-430	inserted IfElse
-431	inserted TurboshaftConstantDecl
-432	inserted DestructuringAssign+FloatDecl+Deopt
-433	inserted FunctionCall
-434	inserted ReturnOverride
-435	inserted Deopt
-436	inserted member ClassMember
-437	inserted Imitation
-438	inserted CrossContextPrivateStore+ObjectDecl+FloatDecl
-439	inserted member ClassMember
-440	inserted member LiteralMember
-441	inserted CountedLoop
-442	inserted member ClassMember
-443	inserted Assignment+LazyDeopt
-444	inserted Assignment+DestructuringAssign+ElementLoad
-445	inserted member ClassMember
-446	inserted AsyncDisposableDecl
-447	inserted member LiteralMember
-448	inserted PropertyStore
-449	inserted DynamicFunctionTransition
-450	inserted ShapeChange
-451	inserted MethodCall
-452	inserted DynamicFunctionTransition+NumberChain
-453	inserted PromiseOps+AsyncDisposableDecl+TemplateDecl
-454	inserted JitTricky+ArrowStore
-455	inserted ElementLoad+PropertyStore+MethodCall
-456	inserted LiteralFactory+UnaryOp+ComputedDecl
-457	inserted ObjectFlow+ValueOfOverride
-458	inserted AsyncIife+ElementLoad+JitOptimize
-459	inserted PromiseOps+SuperAccess
-460	inserted UninitializedDecl
-461	inserted member ClassMember
-462	inserted Assignment+Deopt
-463	inserted member LiteralMember
-464	inserted ElementLoad+DynamicFunctionTransition+PropertyLoad
-465	inserted Construct+ArrowStore+NewTargetExpr
-466	inserted BuiltinCall+IntegerDecl
-467	inserted ReturnOverride
-468	inserted member LiteralMember
-469	inserted member ClassMember
-470	inserted BinaryOp
-471	inserted member LiteralMember
-472	noop
-473	inserted SpreadCall+IntlOps+UnaryOp
-474	inserted member LiteralMember
-475	inserted MethodCall+PrototypeMethodCall+NumberChain
-476	inserted ObjectFlow+MapSetOps
-477	inserted ArrowStore+IntlOps+Destructuring
-478	inserted JitOptimize
-479	inserted ForIn
-480	inserted member ClassMember
-481	inserted TurboshaftConstantDecl+ResizableBuffer+DefineProperty
-482	inserted member ClassMember
+424	inserted member LiteralMember
+425	inserted IfElse
+426	inserted ObjectDecl+BuiltinReassign+RegExpPaths
+427	inserted DefineProperty+ElementsKind
+428	inserted IteratorChain
+429	inserted member LiteralMember
+430	inserted member LiteralMember
+431	inserted member LiteralMember
+432	inserted ValueOfOverride
+433	noop
+434	inserted ObjectDecl+ElementsKind
+435	inserted member LiteralMember
+436	inserted ValueOfOverride+JitOptimize
+437	inserted ShapeChange+Switch
+438	inserted SharedPropertyFeedback+LoopCarriedValues
+439	inserted TryCatch
+440	inserted DynamicFunctionTransition+SpreadCall+HotLoop
+441	inserted member ClassMember
+442	inserted Deopt
+443	inserted ConstructorFunction+ResizableBuffer+ElementsKind
+444	inserted FunctionCall+Compare+TypedArrayDecl
+445	inserted ObjectDecl+ElementStore
+446	inserted member ClassMember
+447	inserted JitOptimize+ForIn
+448	inserted IfElse
+449	inserted SymbolDecl
+450	inserted ElementStore
+451	inserted ConstructorFunction+PropertyLoad+ComplexForLoop
+452	inserted AsyncDisposableDecl+MethodCall
+453	inserted BuiltinOverwrite
+454	inserted LoopDeoptValues+FrozenArrayOps+ShapeChange
+455	inserted PrototypeMethodCall+TypedArrayDecl
+456	inserted SharedPropertyFeedback+IfElse+BuiltinInstanceDecl
+457	inserted ArrowStore+JitOptimize+MethodCall
+458	inserted ConstructorFunctionDecl+WorkerSpawn
+459	inserted BuiltinCall+TypedArrayOps+IntegerDecl
+460	inserted ForOf+UnboundMethodCall
+461	inserted Switch
+462	inserted FloatDecl+FunctionCall
+463	inserted ObjectDecl+ValuePredicates
+464	inserted UsingDecl
+465	inserted ThisUse
+466	inserted BuiltinCall+UninitializedDecl+ShapeChange
+467	inserted SharedNameDecl
+468	inserted BinaryOp
+469	inserted NativeCall+CpuProfiler+BuiltinCall
+470	inserted member ClassMember
+471	inserted BuiltinInstanceDecl+CrossContextPrivateStore+ConstructDecl
+472	inserted ClassDecl
+473	inserted Imitation+PromiseOps+Return
+474	inserted FunctionDecl+RegExpDecl
+475	inserted DefineProperty
+476	inserted GeneratorIterate
+477	inserted OsrLoop
+478	inserted ConstructDecl+StringReprOps
+479	inserted Assignment
+480	inserted member LiteralMember
+481	inserted IntegerDecl+Update
+482	inserted BuiltinOverwrite+Deopt
 483	inserted member LiteralMember
-484	inserted IntlOps+PropertyStore
-485	inserted ComputedDecl+ResizableBufferDecl+PropertyStore
-486	inserted Assignment+Assignment
-487	inserted ForOf+TurboshaftConstantDecl
-488	inserted member LiteralMember
-489	inserted PrototypeMethodCall
-490	inserted Imitation+SuperAccess+IntegerDecl
-491	inserted Switch
-492	inserted SymbolHook+DynamicFunctionTransition+ArrowStore
-493	inserted StringOps+ShapeChange+FrozenArrayOps
-494	inserted MapSetOps
-495	inserted FunctionDecl+ForIn+BigIntDecl
-496	noop
-497	noop
-498	inserted member LiteralMember
-499	inserted Destructuring+NumberChain+UnaryOp
-500	inserted PropertyLoad+NativeCall+TemplateDecl
-501	inserted member ClassMember
-502	inserted BuiltinInstanceDecl+BinaryOp
-503	inserted Compare
-504	inserted TryCatch
-505	inserted TurboshaftConstantDecl+Deopt+JitOptimize
-506	inserted BuiltinCall+CountedLoop+MapSetOps
-507	inserted member ClassMember
-508	inserted ForOf
-509	inserted Assignment
-510	inserted TypedArrayOps
-511	inserted ObjectDecl+PropertyStore
-512	inserted ReturnOverride+ForOf+IntlOps
-513	inserted FloatDecl
-514	inserted ProxyDecl+LazyDeopt
-515	inserted member LiteralMember
-516	inserted ElementsKind+BinaryOp
-517	inserted CountedLoop+BuiltinOverwrite
-518	inserted ObjectDecl+RegExpDecl
-519	inserted ArrowStore+FunctionDecl+IfElse
-520	inserted Assignment
-521	inserted member ClassMember
-522	inserted member ClassMember
-523	inserted TryCatch+DisposableDecl+ForIn
-524	inserted member ClassMember
-525	inserted member ClassMember
-526	inserted Imitation+Destructuring+Assignment
-527	inserted LabeledBlock+Destructuring+BuiltinReassign
-528	inserted ObjectDecl+IterableDecl
-529	inserted TurboshaftConstantDecl+BuiltinOverwrite
-530	inserted MethodCall+UnaryOp+WorkerSpawn
-531	inserted GeneratorIterate+LoopCarriedValues+BuiltinInstanceDecl
-532	inserted BuiltinCall
-533	inserted UnaryOp
-534	inserted ElementLoad
-535	inserted JitOptimize
-536	inserted member LiteralMember
-537	inserted BooleanDecl+BooleanDecl+CountedLoop
-538	inserted ArrowDecl
-539	inserted WorkerSpawn+TypedArrayOps+PrototypeMethodCall
-540	inserted ForOf+BuiltinOverwrite
-541	inserted member ClassMember
-542	inserted IfElse+Construct+JitOptimize
-543	inserted member LiteralMember
-544	inserted Update+DynamicFunctionTransition
-545	inserted StringOps
-546	inserted member LiteralMember
-547	inserted GcNative+LabeledLoops+UninitializedDecl
-548	inserted ElementLoad
-549	inserted PrototypeMethodCall
+484	inserted member LiteralMember
+485	inserted member LiteralMember
+486	inserted CountedLoop+DefineProperty
+487	inserted IterableDecl+SpreadCall
+488	inserted LoopCarriedValues+MethodCall
+489	inserted ForIn+BuiltinCall+ElementLoad
+490	inserted BuiltinOverwrite+ClassDecl+RegExpDecl
+491	inserted VerifyType+IteratorChain
+492	inserted FunctionDecl
+493	inserted ClassDecl
+494	inserted NewTargetExpr
+495	inserted FunctionDecl+FrozenArrayOps
+496	inserted Construct+RawThrow+PrototypeSet
+497	inserted member ClassMember
+498	inserted JitOptimize
+499	inserted MapSetOps+ProxyDecl
+500	inserted UsingDecl+JitOptimize
+501	inserted HotLoop+NewTargetExpr+IntegerDecl
+502	inserted ShapeChange+StringDecl
+503	inserted PropertyStore
+504	inserted TryFinally
+505	noop
+506	inserted CalleeInlining
+507	inserted member LiteralMember
+508	inserted member LiteralMember
+509	inserted ObjectDecl+DestructuringAssign+PropertyStore
+510	inserted Assignment
+511	inserted ArrowDecl
+512	inserted BuiltinInstanceDecl
+513	inserted member ClassMember
+514	inserted ArrowDecl+CalleeInlining+HostObjectDecl
+515	inserted TurboshaftConstantDecl+FastApiCall
+516	inserted member ClassMember
+517	inserted member ClassMember
+518	inserted FloatDecl+HostObjectDecl+IntegerDecl
+519	inserted ThisUse+Gc
+520	inserted member LiteralMember
+521	inserted PromiseOps+IteratorChain
+522	inserted Assignment
+523	inserted member ClassMember
+524	inserted TryCatch+BuiltinInstanceDecl+StringOps
+525	inserted PromiseOps+BuiltinInstanceDecl+IntegerDecl
+526	inserted ArrayDecl
+527	inserted TurboshaftConstantDecl
+528	inserted Iife+MethodCall
+529	inserted ManyProperties+FunctionDecl+ObjectDecl
+530	inserted member LiteralMember
+531	inserted TemporalOps+BigIntDecl+MapSetOps
+532	inserted AsyncIife+ForOfUsing+MapSetOps
+533	inserted PromiseOps
+534	inserted Recursion+JitOptimize+Assignment
+535	inserted ResizableBuffer
+536	inserted AsyncDisposableDecl+PrototypeMethodCall
+537	inserted ResizableBufferDecl
+538	inserted ArrayDecl
+539	inserted TypedArrayOps+RegExpDecl+HotLoop
+540	inserted member LiteralMember
+541	inserted IteratorChain+ArrowDecl
+542	inserted GcNative+PropertyLoad+FunctionCall
+543	inserted BigIntDecl
+544	inserted member ClassMember
+545	inserted JitOptimize+SharedNameDecl+OsrLoop
+546	inserted IfElse+BuiltinCall
+547	inserted CrossContextPrivateStore+ThisUse+WrapperChain
+548	inserted Iife+ArrowStore+StringDecl
+549	inserted Construct+FunctionCall
 550	inserted member ClassMember
-551	inserted member LiteralMember
-552	inserted Recursion
-553	noop
-554	inserted KeyedIc
-555	inserted GeneratorIterate
-556	inserted Imitation
-557	inserted member LiteralMember
-558	inserted OsrLoop
-559	inserted BuiltinInstanceDecl+HomomorphicFeedback
-560	inserted member LiteralMember
-561	inserted ArrayDecl
-562	inserted WorkerSpawn+MethodCall
-563	inserted DisposableStackOps
-564	inserted BuiltinCall
-565	inserted TypedArrayDecl+ArrowStore+KeyedIc
-566	inserted RegExpDecl+ElementLoad+UnaryOp
-567	inserted Assignment
-568	inserted IfElse+FloatDecl+PropertyLoad
-569	inserted PropertyLoad+IterableDecl+ConstructorFunction
-570	inserted ElementStore+Iife+ObjectDecl
-571	inserted LabeledBlock
-572	inserted member LiteralMember
-573	inserted AsyncDisposableDecl+ElementStore+JitTricky
-574	inserted JitTricky+Gc
-575	inserted Switch+UninitializedDecl
-576	inserted member ClassMember
-577	inserted ArrayDecl+PropertyLoad
-578	inserted BuiltinCall
-579	inserted HomomorphicFeedback+SpreadCall+CpuProfiler
-580	inserted Assignment
-581	inserted ValuePredicates+Imitation
-582	inserted HomomorphicFeedback+BuiltinCall
-583	inserted member LiteralMember
-584	inserted ElementLoad
-585	inserted IterableDecl
-586	inserted ElementStore
-587	inserted SymbolHook+ForOfUsing
-588	noop
-589	inserted member ClassMember
+551	inserted UnaryOp+ArrowDecl
+552	inserted FunctionCall+JitOptimize
+553	inserted TypedArrayOps
+554	inserted member LiteralMember
+555	inserted TryCatch+TypeCheck
+556	inserted StringOps+CountedLoop+Closure
+557	inserted member ClassMember
+558	noop
+559	inserted member LiteralMember
+560	inserted IfElse+FunctionDecl
+561	inserted Deopt+NewTargetExpr+DynamicFunctionTransition
+562	inserted MapSetOps+IfElse+UnboundMethodCall
+563	inserted DisposableStackOps+BuiltinOverwrite
+564	inserted WhileLoop+CountedLoop+ComputedDecl
+565	inserted ResizableBuffer+SharedPropertyFeedback+LoopCarriedValues
+566	inserted FloatDecl
+567	inserted member LiteralMember
+568	inserted MethodCall+LoopDeoptValues+JitOptimize
+569	inserted SharedCallee+CpuProfiler+CountedLoop
+570	inserted CalleeInlining+PropertyStore+IntegerDecl
+571	inserted member LiteralMember
+572	inserted NewTargetExpr+Switch+ForOfPattern
+573	inserted ArrowDecl+MethodCall+ConstructDecl
+574	inserted member ClassMember
+575	inserted FunctionDecl+OsrLoop+IterableDecl
+576	inserted Assignment
+577	inserted IntegerDecl
+578	inserted ManyProperties+IntegerDecl+ComputedDecl
+579	inserted PropertyStore+Deopt
+580	inserted member ClassMember
+581	inserted Construct+StringReprOps
+582	inserted EvalCode+ElementLoad
+583	inserted JitOptimize+ArrowDecl+FunctionDecl
+584	inserted ElementStore+UnaryOp+PropertyStore
+585	inserted member ClassMember
+586	inserted PropertyLoad+HotLoop+ShapeChange
+587	inserted LazyDeopt+Assignment+FunctionDecl
+588	inserted member LiteralMember
+589	inserted ResizableBuffer
 590	inserted member ClassMember
-591	inserted member LiteralMember
-592	inserted FunctionCall
-593	inserted Assignment+NumberChain
-594	inserted BuiltinCall+IntegerDecl
-595	inserted member LiteralMember
-596	inserted FastApiCall
-597	inserted UnboundMethodCall
-598	inserted BuiltinInstanceDecl+Assignment
-599	inserted Construct+BuiltinInstanceDecl
-600	inserted IfElse
-601	inserted member ClassMember
-602	inserted ElementStore
-603	inserted FastApiCall+MapSetOps
-604	inserted member LiteralMember
-605	inserted StringDecl
-606	inserted TryCatch
-607	inserted ConstructorFunctionDecl+TryCatch
-608	inserted FunctionCall
-609	inserted DisposableStackOps+ManyProperties+Eval
-610	inserted BinaryOp+IfElse
-611	inserted Switch+ForOfUsing
-612	inserted BooleanDecl+HomomorphicFeedback+PrototypeMethodCall
-613	inserted member ClassMember
-614	noop
-615	inserted member LiteralMember
-616	inserted member LiteralMember
-617	inserted ManyProperties
-618	inserted SymbolHook+NumberChain+ValuePredicates
-619	inserted member ClassMember
-620	inserted ArrayDecl
-621	inserted ForOfUsing+ConstructorFunction+FloatDecl
-622	inserted TurboshaftConstantDecl+IntlOps+CountedLoop
-623	inserted member LiteralMember
-624	inserted member LiteralMember
-625	inserted member ClassMember
-626	inserted LabeledLoops
-627	inserted member ClassMember
-628	inserted member ClassMember
-629	inserted member LiteralMember
-630	inserted WorkerSpawn
-631	inserted FunctionCall+SharedCallee+MethodCall
+591	inserted Recursion+ShapeChange
+592	inserted SymbolDecl+ProxyDecl+TemplateDecl
+593	inserted Gc+ResizableBuffer+UninitializedDecl
+594	inserted BuiltinInstanceDecl+IfElse+SymbolDecl
+595	inserted Destructuring+PrototypeMethodCall+ComputedDecl
+596	inserted ValueOfOverride
+597	inserted LoopDeoptValues
+598	inserted FloatDecl
+599	inserted member LiteralMember
+600	noop
+601	inserted UnaryOp+IfElse
+602	noop
+603	inserted FunctionDecl+BigIntDecl+FunctionCall
+604	inserted ConstructorFunctionDecl+StringReprOps
+605	inserted ComputedDecl+UnboundMethodCall+NumberChain
+606	inserted Update+ValueOfOverride+ComplexForLoop
+607	inserted Assignment+ResizableBufferDecl+StringOps
+608	inserted ComputedDecl+DisposableDecl+StringOps
+609	inserted LoopCarriedValues
+610	inserted Closure
+611	inserted FunctionCall+ObjectFlow+NativeCall
+612	inserted member ClassMember
+613	inserted Throw
+614	inserted Construct+Update+BuiltinInstanceDecl
+615	inserted ElementsKind
+616	inserted ConstructDecl+PropertyDelete+CalleeInlining
+617	inserted Throw
+618	inserted IntlOps
+619	inserted JitOptimize+ArrayDecl+Compare
+620	inserted member LiteralMember
+621	inserted CountedLoop
+622	inserted IntegerDecl+BuiltinCall+Recursion
+623	inserted Recursion+FreezeSeal
+624	inserted FunctionDecl+NullishDecl
+625	inserted Recursion
+626	inserted ConstructorFunction+SharedCallee
+627	inserted HomomorphicFeedback
+628	inserted DynamicFunctionTransition
+629	inserted ResizableBuffer+MethodCall+BinaryOp
+630	inserted AsyncIife
+631	inserted BuiltinCall+DisposableStackOps
 632	inserted member ClassMember
-633	inserted member ClassMember
-634	inserted IntegerDecl+ObjectDecl+UnaryOp
-635	inserted BuiltinInstanceDecl
-636	inserted PropertyLoad
-637	inserted member ClassMember
-638	inserted BuiltinReassign+PrototypeMethodCall
-639	inserted KeyedIc
-640	inserted ProxyDecl
-641	inserted ConstructorFunction+WrapperChain+SharedCallee
-642	inserted member ClassMember
-643	inserted UsingDecl+BuiltinCall+Closure
-644	noop
-645	inserted CountedLoop+PropertyStore+SharedCallee
-646	inserted PropertyStore+DefineProperty
-647	inserted ElementsKind+ValueOfOverride
-648	inserted PropertyDelete+SharedNameDecl+NewTargetExpr
-649	inserted BuiltinCall
-650	inserted FunctionDecl+Assignment
+633	inserted Assignment
+634	inserted UnaryOp
+635	inserted Construct+HotLoop
+636	inserted member ClassMember
+637	inserted ObjectDecl+TryFinally
+638	inserted ElementLoad+ArrayDecl+MapSetOps
+639	inserted LabeledBlock+PrototypeMethodCall
+640	inserted member ClassMember
+641	inserted BigIntDecl+BooleanDecl
+642	inserted BuiltinCall+PromiseOps
+643	inserted member ClassMember
+644	inserted JitOptimize+NumberChain+PrototypeSet
+645	inserted ObjectDecl
+646	inserted BigIntDecl
+647	inserted member ClassMember
+648	inserted ComputedDecl
+649	inserted member LiteralMember
+650	inserted ElementLoad
 651	inserted member LiteralMember
-652	inserted FunctionCall+TryCatch+Iteration
-653	inserted BuiltinOverwrite+IntegerDecl+Deopt
-654	inserted JitOptimize+DynamicFunctionTransition+SharedCallee
-655	inserted member ClassMember
+652	inserted PropertyDelete+ArrayDecl
+653	inserted TypedArrayDecl
+654	inserted UnaryOp
+655	inserted WorkerSpawn
 656	inserted member LiteralMember
-657	inserted member ClassMember
-658	inserted DestructuringAssign+ObjectFlow+ValueOfOverride
-659	noop
-660	inserted GeneratorIterate
-661	noop
-662	inserted Update+ConstructDecl+SharedCallee
-663	inserted PrototypeSet+ArrayDecl+AsyncDisposableDecl
-664	inserted ReturnOverride
-665	inserted DestructuringAssign+ComputedDecl+NumberChain
-666	inserted ArrowStore+ElementLoad
-667	inserted FrozenArrayOps+BuiltinInstanceDecl+LazyDeopt
-668	inserted Imitation
-669	inserted member ClassMember
-670	inserted ConstructorFunctionDecl
-671	inserted member ClassMember
-672	inserted PromiseOps+RegExpDecl+HotLoop
-673	inserted member ClassMember
-674	inserted WorkerSpawn
-675	inserted Gc
-676	inserted PropertyLoad+UnboundMethodCall+IfElse
-677	inserted ResizableBuffer+AsyncIife+UnboundMethodCall
-678	inserted HomomorphicFeedback
-679	inserted LiteralFactory
-680	inserted IterableDecl+Imitation
+657	inserted member LiteralMember
+658	inserted Deopt
+659	inserted SpreadCall+PropertyLoad+SharedNameDecl
+660	inserted member ClassMember
+661	inserted NewTargetExpr
+662	inserted ValueOfOverride
+663	inserted ArrayDecl+GeneratorIterate+BuiltinInstanceDecl
+664	inserted OsrLoop
+665	inserted SharedNameDecl+FloatDecl+PropertyStore
+666	noop
+667	inserted LoopDeoptValues+ConstructorFunctionDecl
+668	inserted member LiteralMember
+669	inserted member LiteralMember
+670	inserted Switch
+671	inserted ArrayDecl+IfElse+ArrayDecl
+672	inserted Iife
+673	inserted SuperAccess+ClassDecl
+674	inserted SpreadCall+ConstructorFunction+UnboundMethodCall
+675	inserted BuiltinInstanceDecl
+676	inserted ArrayDecl
+677	inserted RealmEval
+678	inserted Recursion+Update+DisposableStackOps
+679	inserted OsrLoop+TurboshaftConstantDecl+ClassDecl
+680	inserted member ClassMember
 681	inserted member ClassMember
-682	inserted BuiltinInstanceDecl+JitOptimize+PropertyStore
-683	inserted member LiteralMember
-684	inserted ResizableBufferDecl+UnboundMethodCall+PromiseThen
-685	inserted member ClassMember
-686	inserted member LiteralMember
-687	noop
-688	inserted member LiteralMember
-689	inserted ComplexForLoop
-690	inserted member LiteralMember
-691	inserted BinaryOp+MethodCall
-692	inserted GeneratorIterate
-693	inserted GeneratorIterate+ProxyDecl+PromiseOps
-694	inserted member LiteralMember
-695	inserted ProtoAssignSeq
-696	inserted LabeledBlock+TypedArrayOps
-697	inserted ArrowDecl+TypeCheck+FunctionDecl
-698	inserted member LiteralMember
-699	inserted member ClassMember
-700	inserted ElementLoad
-701	inserted PropertyStore
-702	inserted member LiteralMember
-703	inserted member LiteralMember
-704	inserted ArrayDecl
-705	inserted PropertyStore
-706	inserted StringDecl+ReturnOverride+UsingDecl
-707	inserted BigIntDecl+AsyncIife+WorkerSpawn
-708	noop
-709	inserted Iteration
-710	inserted ArrowStore
+682	inserted ProxyDecl+ConstructorFunctionDecl
+683	inserted TypedArrayDecl
+684	inserted ForOf+UnboundMethodCall+ElementsKind
+685	inserted FunctionCall+ObjectFlow
+686	inserted TryCatch+CrossContextPrivateStore+PropertyDelete
+687	inserted ComputedDecl+BinaryOp+BinaryOp
+688	inserted BinaryOp+PromiseThen
+689	inserted JitOptimize+Gc+SpecialValueDecl
+690	inserted WhileLoop
+691	inserted Update
+692	inserted ForOfPattern+DisposableDecl+ElementsKind
+693	inserted Assignment+ElementLoad+IntegerDecl
+694	inserted BinaryOp
+695	inserted IntegerDecl+SymbolHook
+696	inserted member ClassMember
+697	inserted PrototypeSet
+698	inserted SpecialValueDecl
+699	inserted FunctionCall+UnaryOp
+700	inserted JitTricky+JitOptimize+ConstructorFunctionDecl
+701	inserted CalleeInlining+TemplateDecl
+702	inserted TypedArrayOps+Throw
+703	inserted TypedArrayDecl+BuiltinOverwrite+ValueOfOverride
+704	inserted FreezeSeal+LoopCarriedValues+HomomorphicFeedback
+705	inserted CountedLoop
+706	inserted MethodCall
+707	inserted SharedPropertyFeedback
+708	inserted IteratorChain+Construct
+709	inserted member LiteralMember
+710	inserted member ClassMember
 711	inserted member ClassMember
-712	inserted SpreadCall+StringDecl
-713	inserted PropertyLoad+UninitializedDecl+ArrayDecl
-714	inserted member LiteralMember
-715	inserted BinaryOp
-716	inserted JitBaseline
-717	inserted member ClassMember
-718	inserted Switch
-719	inserted member LiteralMember
-720	inserted member LiteralMember
-721	inserted BuiltinCall+PropertyLoad+ComputedDecl
-722	inserted PromiseOps
-723	inserted ShapeChange
-724	inserted IntegerDecl+HotLoop+Return
-725	inserted ForOf
-726	inserted StringDecl
-727	inserted member LiteralMember
+712	inserted member LiteralMember
+713	inserted member LiteralMember
+714	inserted PropertyStore+ArrowStore+ValuePredicates
+715	noop
+716	inserted ArrayDecl+ElementsKind+NumberChain
+717	inserted Imitation
+718	inserted member ClassMember
+719	inserted Destructuring
+720	inserted BreakContinue+LoopDeoptValues+CrossContextPrivateStore
+721	inserted member ClassMember
+722	inserted StringDecl+FloatDecl
+723	inserted ObjectDecl
+724	inserted member LiteralMember
+725	inserted member ClassMember
+726	inserted member LiteralMember
+727	inserted FunctionDecl+ValuePredicates+SpreadCall
 728	inserted member LiteralMember
-729	inserted UsingDecl
-730	inserted member ClassMember
-731	inserted Imitation+DefineProperty+BuiltinInstanceDecl
-732	inserted TryFinally
-733	inserted SharedCallee+ForOfUsing+HomomorphicFeedback
-734	inserted HostObjectDecl+MethodCall+MapSetOps
-735	noop
-736	inserted member ClassMember
-737	inserted TemplateDecl+ThisUse+Construct
-738	inserted BinaryOp
-739	inserted UninitializedDecl
-740	inserted JitTricky
-741	inserted ProxyDecl
-742	inserted member ClassMember
-743	inserted SymbolHook+IfElse+ArrowDecl
-744	inserted NumberChain+BuiltinCall
-745	inserted ConstructorFunctionDecl+ConstructDecl+ElementsKind
-746	inserted AsyncDisposableDecl
-747	inserted ElementLoad+WhileLoop+TemporalOps
-748	inserted LabeledLoops+StringReprOps
-749	inserted FunctionCall
-750	inserted FloatDecl
-751	inserted member ClassMember
-752	inserted DefineProperty+HotLoop
-753	inserted IntlOps
-754	inserted UnaryOp
-755	inserted TypeCheck+BuiltinCall
-756	inserted FloatDecl
-757	inserted FloatDecl
-758	noop
-759	inserted ClassDecl
-760	inserted BuiltinInstanceDecl+Compare+TryFinally
-761	inserted BuiltinCall+DefineProperty+StringReprOps
-762	inserted member ClassMember
-763	inserted ElementStore+JitOptimize+IteratorChain
+729	inserted CountedLoop
+730	noop
+731	inserted ValueOfOverride
+732	inserted member ClassMember
+733	inserted BigIntDecl
+734	inserted member LiteralMember
+735	inserted member ClassMember
+736	inserted member LiteralMember
+737	inserted member LiteralMember
+738	inserted BooleanDecl+ClassDecl
+739	inserted BuiltinCall+ValuePredicates
+740	inserted ValueOfOverride
+741	inserted Update
+742	inserted IfElse+TypeCheck+PrototypeSet
+743	noop
+744	inserted UnboundMethodCall+ElementStore+BuiltinInstanceDecl
+745	inserted JitTricky
+746	inserted MethodCall+BinaryOp+ComplexForLoop
+747	inserted Eval+CrossContextPrivateStore+SymbolDecl
+748	inserted BuiltinOverwrite+Imitation+TypeCheck
+749	inserted member LiteralMember
+750	inserted ForOfPattern
+751	inserted member LiteralMember
+752	inserted FunctionDecl+ProxyDecl
+753	inserted ElementLoad
+754	inserted ProxyDecl
+755	inserted Assignment
+756	inserted member ClassMember
+757	inserted ClassDecl
+758	inserted member LiteralMember
+759	inserted ArrowStore+UnboundMethodCall
+760	inserted ElementStore+BinaryOp+Construct
+761	inserted ConstructorFunctionDecl+ElementStore
+762	inserted ForOf+ObjectDecl+ElementLoad
+763	inserted member ClassMember
 764	inserted member LiteralMember
-765	inserted RegExpDecl+SharedCallee
-766	inserted PropertyLoad+CountedLoop+FreezeSeal
-767	inserted PropertyStore+ShapeChange+ConstructorFunctionDecl
-768	inserted BuiltinCall
-769	inserted FunctionDecl+BuiltinCall+PromiseOps
-770	inserted ForOfUsing
-771	inserted member ClassMember
-772	inserted member ClassMember
-773	inserted member ClassMember
-774	inserted WrapperChain
-775	inserted Assignment
-776	inserted ObjectFlow
-777	inserted member ClassMember
-778	inserted TemporalOps+FunctionCall
-779	inserted ClassDecl
-780	inserted member ClassMember
-781	inserted SharedCallee+UninitializedDecl+PropertyLoad
-782	inserted member ClassMember
+765	inserted ArrayDecl+FunctionCall
+766	inserted ForOf+MethodCall
+767	inserted ComputedDecl
+768	inserted PropertyLoad
+769	inserted NewTargetExpr+SymbolDecl
+770	inserted ArrayDecl
+771	inserted FunctionDecl+PropertyLoad+TryFinally
+772	inserted member LiteralMember
+773	inserted RegExpPaths+PropertyStore+TryCatch
+774	inserted ComputedDecl
+775	inserted ElementLoad+Construct+PrototypeMethodCall
+776	inserted LoopDeoptValues
+777	inserted TypeCheck
+778	inserted PrototypeMethodCall+ArrayDecl
+779	inserted Destructuring
+780	inserted NumberChain
+781	inserted member ClassMember
+782	inserted PromiseThen
 783	inserted member LiteralMember
-784	inserted GcNative+Update+Assignment
-785	inserted FrozenArrayOps+LabeledLoops
-786	inserted HotLoop
-787	inserted ValuePredicates+ValuePredicates+ObjectDecl
-788	inserted TryFinally
-789	inserted PrototypeMethodCall+PromiseOps+RegExpPaths
-790	inserted JitOptimize+FunctionDecl+ConstructorFunctionDecl
-791	noop
-792	inserted BinaryOp+RealmEval+LiteralFactory
-793	inserted member ClassMember
-794	inserted ConstructDecl
-795	inserted member ClassMember
+784	inserted ThisUse
+785	inserted DisposableStackOps+ObjectDecl
+786	inserted Deopt+StringOps
+787	noop
+788	inserted ClassDecl+MethodCall+BuiltinCall
+789	inserted TryFinally+Throw+JitOptimize
+790	inserted JitTricky
+791	inserted member ClassMember
+792	inserted RawThrow+IterableDecl+FunctionCall
+793	inserted SpecialValueDecl
+794	inserted FunctionCall+PromiseThen+Imitation
+795	inserted ComputedDecl
 796	inserted FunctionCall
-797	inserted FunctionDecl+IfElse+ElementLoad
-798	inserted Deopt+TryCatch
-799	inserted member LiteralMember
-800	inserted IfElse+PrototypeMethodCall
-801	inserted ForOfUsing
-802	inserted StringDecl+IfElse+FrozenArrayOps
-803	inserted BinaryOp
-804	inserted BuiltinOverwrite+ElementLoad+CountedLoop
-805	inserted member LiteralMember
-806	inserted member ClassMember
-807	inserted LazyDeopt+ObjectDecl+TryCatch
-808	inserted SpecialValueDecl+ComputedDecl+Iife
+797	inserted member LiteralMember
+798	inserted CountedLoop+LoopCarriedValues+ConstructorFunctionDecl
+799	inserted ResizableBuffer
+800	inserted member ClassMember
+801	inserted JitTricky+ThisUse+ComputedDecl
+802	inserted TemplateDecl+ConstructorFunctionDecl+UnaryOp
+803	inserted member ClassMember
+804	inserted ShapeChange+ObjectDecl
+805	inserted HostObjectDecl+ForIn+ForOfUsing
+806	inserted WhileLoop+Iteration+OsrLoop
+807	inserted Construct
+808	noop
 809	inserted member ClassMember
-810	inserted member ClassMember
-811	inserted FunctionDecl
-812	inserted UnaryOp
-813	inserted WrapperChain+StringReprOps
-814	inserted ConstructorFunction+WorkerSpawn+HotLoop
-815	inserted TypeCheck+GeneratorIterate+ProxyDecl
-816	inserted ConstructorFunction+TypedArrayOps
-817	inserted TypeCheck+BuiltinCall
-818	inserted Deopt
-819	inserted Switch
-820	inserted Iife
-821	inserted ValuePredicates+PropertyLoad+LabeledLoops
-822	inserted TurboshaftConstantDecl
-823	inserted member LiteralMember
-824	inserted Iteration+ClassDecl+ManyProperties
-825	inserted Construct+Assignment+PropertyLoad
-826	inserted BinaryOp
-827	inserted ConstructDecl+Throw+MethodCall
-828	inserted FunctionCall+VerifyType+RegExpPaths
-829	inserted DisposableDecl+EvalCode+CalleeInlining
-830	inserted AsyncDisposableDecl+BuiltinCall+PropertyDelete
-831	inserted ForOfPattern+ThisUse+UnaryOp
-832	inserted DestructuringAssign+IntegerDecl
-833	inserted Imitation+IfElse+DestructuringAssign
-834	inserted BinaryOp
-835	inserted ElementsKind+Eval
-836	inserted member LiteralMember
-837	inserted FunctionCall+ConstructorFunctionDecl+WorkerSpawn
-838	inserted member LiteralMember
-839	inserted member ClassMember
-840	inserted SpreadCall
-841	inserted member LiteralMember
-842	inserted ForOf+ClassDecl+Assignment
-843	inserted member ClassMember
-844	inserted ReturnOverride+TurboshaftConstantDecl
-845	inserted ObjectDecl+FunctionCall+Imitation
-846	inserted JsonRoundTrip
-847	inserted RawThrow
-848	inserted StringOps
-849	inserted JitBaseline
-850	inserted OsrLoop
-851	inserted DestructuringAssign+Switch
-852	inserted member LiteralMember
-853	inserted IntegerDecl+RegExpDecl+IfElse
-854	inserted ValueOfOverride+FastApiCall+NewTargetExpr
-855	inserted Closure
-856	inserted member ClassMember
-857	inserted CountedLoop+ComputedDecl
-858	inserted ClassDecl
-859	inserted member LiteralMember
-860	inserted member LiteralMember
-861	inserted member LiteralMember
-862	inserted ArrowDecl+Return+FunctionCall
-863	inserted ClassDecl
-864	noop
-865	inserted JitOptimize+CountedLoop+BinaryOp
-866	inserted TemporalOps+ElementsKind
-867	inserted member LiteralMember
-868	inserted member ClassMember
-869	inserted DisposableStackOps+RealmEval
-870	inserted ObjectDecl+Iife+ComputedDecl
+810	inserted Throw+CountedLoop+ForIn
+811	noop
+812	inserted ConstructorFunction
+813	inserted Eval
+814	inserted Deopt
+815	inserted ForOfUsing+LazyDeopt
+816	inserted member ClassMember
+817	inserted member ClassMember
+818	inserted UnaryOp+FastApiCall+TemplateDecl
+819	inserted FunctionCall
+820	inserted member ClassMember
+821	inserted LiteralFactory
+822	inserted member LiteralMember
+823	inserted ObjectDecl
+824	inserted PromiseOps
+825	inserted BuiltinInstanceDecl
+826	inserted ObjectFlow+ElementsKind+TypedArrayOps
+827	inserted PromiseThen
+828	inserted ManyProperties+FunctionDecl
+829	inserted ComputedDecl
+830	inserted ConstructorFunctionDecl
+831	inserted IntegerDecl
+832	inserted PropertyStore
+833	inserted ProxyDecl+DisposableStackOps
+834	inserted ArrowStore+SuperAccess
+835	inserted PrototypeSet+TypedArrayDecl
+836	inserted member ClassMember
+837	inserted CountedLoop
+838	inserted AsyncIife+Gc
+839	inserted IfElse
+840	inserted BuiltinCall+ShapeChange
+841	inserted PropertyStore+OsrLoop
+842	inserted BinaryOp+FunctionCall
+843	inserted BinaryOp+PropertyStore+ElementLoad
+844	inserted CountedLoop
+845	inserted HotLoop+FunctionCall+BigIntDecl
+846	inserted member ClassMember
+847	inserted ProxyDecl+ArrayDecl+ClassDecl
+848	inserted Assignment+LabeledLoops+ObjectDecl
+849	noop
+850	inserted ResizableBufferDecl+UnaryOp
+851	inserted Update
+852	inserted member ClassMember
+853	inserted BuiltinInstanceDecl
+854	inserted SymbolHook+BuiltinCall
+855	inserted LabeledLoops+Update+WhileLoop
+856	inserted Construct+UnaryOp
+857	inserted member ClassMember
+858	inserted member ClassMember
+859	inserted member ClassMember
+860	inserted BigIntDecl
+861	inserted ArrowDecl
+862	inserted member LiteralMember
+863	inserted SymbolHook
+864	inserted Compare+UninitializedDecl+OsrLoop
+865	inserted member LiteralMember
+866	inserted PromiseOps+PromiseOps+PropertyStore
+867	inserted WhileLoop+RegExpDecl+ValuePredicates
+868	inserted MapSetOps+RawThrow+Compare
+869	inserted Deopt+HomomorphicFeedback
+870	inserted BuiltinOverwrite+Construct+RegExpPaths
 871	inserted member LiteralMember
-872	inserted BuiltinOverwrite+LoopCarriedValues+UninitializedDecl
-873	inserted FloatDecl+Imitation
-874	inserted Update
-875	inserted ResizableBuffer+BuiltinCall+JitOptimize
-876	inserted MapSetOps
-877	inserted ArrowDecl
-878	inserted LabeledLoops
-879	inserted BuiltinCall
-880	inserted ProxyDecl
-881	inserted Update+JitOptimize+CountedLoop
-882	inserted PropertyStore+ValuePredicates
-883	inserted LabeledLoops+Deopt+PropertyStore
-884	inserted ThisUse
-885	inserted Assignment+ComputedDecl+Imitation
-886	inserted StringDecl
-887	inserted member ClassMember
-888	inserted LoopCarriedValues+Construct+Construct
-889	inserted JitOptimize+Switch+HostObjectDecl
-890	inserted member ClassMember
-891	inserted NewTargetExpr
-892	inserted Iteration
-893	inserted member ClassMember
-894	inserted ArrowStore+ResizableBufferDecl+IntegerDecl
-895	inserted member ClassMember
-896	inserted member LiteralMember
-897	inserted Iteration
-898	inserted CrossContextPrivateStore+WrapperChain
-899	inserted ComputedDecl
-900	inserted Assignment+ShapeChange+IfElse
-901	inserted JitOptimize+ForOfUsing
-902	inserted NullishDecl+DestructuringAssign+TemplateDecl
-903	inserted Iife
-904	inserted ShapeChange
-905	inserted member ClassMember
-906	inserted Return+DynamicFunctionTransition+ForOfUsing
-907	inserted NumberChain+IfElse+WorkerSpawn
-908	inserted member ClassMember
-909	inserted member ClassMember
-910	inserted PromiseThen+Compare
-911	inserted Destructuring+IntegerDecl+IntegerDecl
-912	inserted Assignment
-913	inserted member LiteralMember
-914	inserted JsonRoundTrip
-915	inserted ConstructDecl
-916	inserted CountedLoop+CountedLoop
-917	inserted member ClassMember
-918	inserted ProxyDecl
-919	inserted member LiteralMember
-920	inserted LabeledLoops+JitOptimize
-921	inserted IfElse+SerializerRoundTrip
-922	inserted ElementStore+ObjectDecl
-923	inserted ManyProperties+Imitation
-924	inserted Destructuring+AsyncIife+FunctionCall
+872	inserted DynamicFunctionTransition
+873	inserted CountedLoop
+874	noop
+875	inserted member ClassMember
+876	inserted StringReprOps
+877	inserted member LiteralMember
+878	inserted Iife+TypedArrayDecl
+879	inserted ResizableBuffer+ArrayDecl+FunctionCall
+880	inserted member LiteralMember
+881	inserted SerializerRoundTrip
+882	inserted BooleanDecl+WhileLoop+TemplateDecl
+883	inserted BuiltinReassign
+884	inserted ReturnOverride+FloatDecl
+885	inserted HostObjectDecl+FrozenArrayOps+BinaryOp
+886	inserted member LiteralMember
+887	inserted member LiteralMember
+888	inserted PropertyStore
+889	inserted member ClassMember
+890	inserted CalleeInlining+RegExpDecl+JitOptimize
+891	inserted member LiteralMember
+892	inserted member ClassMember
+893	inserted SymbolDecl+TemplateDecl+MapSetOps
+894	inserted member LiteralMember
+895	inserted JitOptimize+BuiltinCall
+896	inserted Return+ForOf+MethodCall
+897	inserted StringOps
+898	inserted StringDecl+BigIntDecl+ForOfUsing
+899	inserted member LiteralMember
+900	inserted Destructuring+MethodCall
+901	inserted member ClassMember
+902	inserted PromiseThen
+903	inserted Destructuring+StringOps
+904	inserted Closure+OsrLoop
+905	inserted BuiltinOverwrite
+906	inserted PropertyStore+HotLoop+JitBaseline
+907	inserted TypedArrayDecl+SharedPropertyFeedback+ObjectDecl
+908	inserted TryCatch
+909	inserted ObjectDecl+ArrayDecl+PropertyStore
+910	inserted LabeledLoops
+911	inserted PropertyLoad
+912	noop
+913	inserted member ClassMember
+914	inserted BuiltinCall+ObjectDecl+ShapeChange
+915	inserted MethodCall+ObjectDecl+PropertyLoad
+916	inserted member LiteralMember
+917	inserted SerializerRoundTrip+Construct+Recursion
+918	inserted ConstructDecl+JsonRoundTrip
+919	inserted WrapperChain
+920	inserted Assignment+BinaryOp+StringOps
+921	inserted LoopCarriedValues+FunctionDecl+JitOptimize
+922	inserted ArrayDecl
+923	noop
+924	inserted IfElse+CountedLoop+ConstructDecl
 925	inserted member LiteralMember
-926	inserted MethodCall+TypeCheck+ElementsKind
-927	inserted WrapperChain+BuiltinCall+ResizableBuffer
-928	inserted NewTargetExpr
-929	inserted ForOfPattern
-930	inserted member ClassMember
-931	inserted ForOf+BooleanDecl
-932	inserted RegExpPaths+StringReprOps+Return
-933	inserted Imitation
-934	inserted TurboshaftConstantDecl
-935	inserted PropertyStore+BinaryOp
-936	inserted LazyDeopt
-937	noop
-938	inserted member ClassMember
-939	inserted NativeCall+UninitializedDecl
-940	inserted NumberChain+TemporalOps+ThisUse
-941	inserted member LiteralMember
-942	inserted ArrayDecl+IntegerDecl
-943	inserted ObjectDecl+StringOps
-944	inserted member LiteralMember
-945	inserted member ClassMember
-946	inserted member ClassMember
-947	inserted MethodCall+PropertyLoad
-948	inserted BinaryOp+BinaryOp+ArrowDecl
-949	inserted FunctionCall
-950	inserted CalleeInlining+Throw+Compare
-951	inserted IntegerDecl+FloatDecl+JitOptimize
-952	inserted TypedArrayOps+UnaryOp
-953	inserted ElementLoad+ElementsKind+MethodCall
-954	inserted member ClassMember
-955	inserted Throw+GeneratorIterate
-956	inserted Recursion
-957	inserted LazyDeopt
-958	inserted member ClassMember
-959	inserted FunctionDecl+ElementLoad+IntegerDecl
-960	inserted member LiteralMember
-961	inserted ArrayDecl+StringDecl+PromiseOps
-962	inserted RealmEval+LiteralFactory
-963	inserted member LiteralMember
-964	inserted ForOfUsing+PropertyStore
-965	inserted member ClassMember
+926	inserted member LiteralMember
+927	inserted member ClassMember
+928	inserted member ClassMember
+929	inserted LoopDeoptValues+MapTransitionFocus+PropertyDelete
+930	inserted HotLoop+PrototypeMethodCall+GeneratorIterate
+931	inserted ElementLoad+ForOfPattern
+932	inserted SpreadCall
+933	inserted member LiteralMember
+934	inserted PromiseOps+Assignment+SharedCallee
+935	inserted PrototypeMethodCall
+936	inserted TypeCheck
+937	inserted member LiteralMember
+938	inserted CountedLoop
+939	inserted JitOptimize+JitOptimize+TryCatch
+940	inserted LabeledLoops
+941	inserted ArrowStore+TurboshaftConstantDecl
+942	inserted ArrowStore+ResizableBufferDecl
+943	inserted ForOf
+944	inserted DestructuringAssign
+945	inserted LabeledBlock
+946	inserted SymbolHook+LiteralFactory+Eval
+947	inserted JsonRoundTrip
+948	inserted BuiltinInstanceDecl
+949	inserted TypedArrayOps
+950	inserted Eval+ClassDecl
+951	inserted ConstructorFunctionDecl
+952	inserted BooleanDecl
+953	inserted Assignment+BuiltinOverwrite+LabeledLoops
+954	inserted ForOf
+955	inserted TryCatch+TryCatch+ObjectDecl
+956	inserted Construct+UnaryOp
+957	inserted DisposableDecl+BuiltinInstanceDecl
+958	inserted NumberChain+Eval+ElementLoad
+959	inserted ConstructorFunction
+960	inserted CountedLoop+ConstructDecl
+961	inserted member ClassMember
+962	inserted DefineProperty+ElementsKind+PropertyStore
+963	inserted IfElse
+964	inserted Switch+IntlOps
+965	inserted Gc+ForOfPattern+ConstructDecl
 966	inserted member ClassMember
-967	inserted FunctionCall+RegExpDecl+PropertyLoad
-968	inserted member ClassMember
-969	inserted ComplexForLoop
-970	inserted WhileLoop
-971	inserted PropertyDelete
-972	inserted member LiteralMember
-973	inserted BinaryOp
-974	inserted ResizableBuffer+FunctionCall+CountedLoop
-975	inserted ComputedDecl
-976	inserted CalleeInlining+ElementLoad
-977	inserted RealmEval+ElementLoad
-978	inserted FunctionCall+BuiltinOverwrite+AsyncIife
-979	inserted BuiltinOverwrite+ComputedDecl
-980	inserted ConstructorFunction
-981	inserted FunctionCall
-982	inserted ConstructorFunctionDecl
-983	inserted PromiseOps
-984	inserted Destructuring+ConstructorFunctionDecl+GcNative
+967	inserted FunctionDecl+BinaryOp+FunctionCall
+968	inserted member LiteralMember
+969	inserted ManyProperties+FunctionCall+WrapperChain
+970	inserted TryCatch+FunctionCall+ConstructDecl
+971	inserted NullishDecl
+972	inserted FunctionDecl
+973	inserted SharedCallee+ArrayDecl+TryFinally
+974	inserted ForOf
+975	inserted ElementStore
+976	inserted CrossContextPrivateStore+FloatDecl
+977	inserted SymbolHook+Closure+HostObjectDecl
+978	inserted PrototypeMethodCall+BuiltinInstanceDecl+LiteralFactory
+979	inserted ComputedDecl
+980	inserted StringDecl
+981	inserted TryCatch
+982	inserted member LiteralMember
+983	inserted FloatDecl+CountedLoop+HostObjectDecl
+984	inserted JitBaseline+RegExpDecl+EvalCode
 985	inserted member ClassMember
-986	inserted ObjectDecl
-987	inserted Gc
-988	inserted member ClassMember
-989	inserted PromiseOps+PrototypeMethodCall+WhileLoop
-990	inserted SharedCallee+ClassDecl+IteratorChain
-991	inserted LiteralFactory
-992	inserted Update+IfElse
-993	inserted member ClassMember
-994	inserted ComputedDecl+Gc+TemporalOps
-995	inserted Switch+FloatDecl
-996	inserted member ClassMember
-997	inserted ElementStore+OsrLoop
-998	inserted UninitializedDecl
-999	inserted WhileLoop+PromiseThen
+986	inserted member LiteralMember
+987	inserted member ClassMember
+988	inserted PromiseOps
+989	inserted BigIntDecl+FunctionCall+ArrayDecl
+990	inserted BinaryOp
+991	inserted DisposableStackOps
+992	inserted member ClassMember
+993	inserted LoopCarriedValues+PrototypeSet
+994	inserted PromiseOps+WrapperChain+EvalCode
+995	inserted Construct+MethodCall+SharedPropertyFeedback
+996	inserted ArrowDecl+ConstructDecl
+997	inserted member ClassMember
+998	inserted TypedArrayDecl
+999	inserted UnaryOp+RegExpDecl

@@ -38,6 +38,11 @@ struct ShapesGenerator {
 // - KeyedIc runs keyed accesses with mixed receivers, keys, and hooks.
 // - `ValuePredicates` applies built-in predicates, conversions, and type
 //   guards to varied value families and consumes the results.
+// - SharedPropertyFeedback warms a property access on distinct maps with one
+//   layout. It pairs it with a contrasting receiver via a helper or
+//   reassignment.
+// - LoopDeoptValues puts a short counted loop with logical and numeric
+//   operations in an optimized function, and sinks results before side effects.
 std::vector<ShapesGenerator> ShapesGenerators();
 
 // Fuzzilli's program templates (V8CommonProfile.swift, ProgramTemplates.swift)

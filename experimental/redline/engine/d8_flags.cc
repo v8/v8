@@ -116,6 +116,12 @@ REDLINE_TUNABLE(kFlagsNoTurboshaftLoopUnrolling,
                 "flags.no_turboshaft_loop_unrolling", 0.1, 0, 1,
                 "Turbolev profile: probability of "
                 "--no-turboshaft-loop-unrolling");
+// Probabilities come from
+// `tools/clusterfuzz/trials/clusterfuzz_trials_config.json`.
+REDLINE_TUNABLE(kFlagsNoTurbolev, "flags.no_turbolev", 0.05, 0, 1,
+                "Turbolev profile: probability of --no-turbolev");
+REDLINE_TUNABLE(kFlagsNoMaglev, "flags.no_maglev", 0.05, 0, 1,
+                "Turbolev profile: probability of --no-maglev");
 
 // The flags below come from the V8 profile of Fuzzilli (v8ProcessArgs in
 // Sources/Fuzzilli/Profiles/V8CommonProfile.swift) and from the fuzz
@@ -1673,6 +1679,43 @@ void SanitizeD8FlagsImpl(std::vector<std::string>* flags,
       has_fixed("--disable-optimizing-compilers")) {
     remove_exact("--maglev-as-top-tier");
   }
+  if (has_fixed("--no-turbolev")) {
+    remove_exact("--turbolev");
+    remove_exact("--turbolev-future");
+  }
+  if (has_any("--turbolev") || has_any("--turbolev-future") ||
+      has_any("--maglev-as-top-tier") || has_fixed("--no-turbofan") ||
+      has_fixed("--jitless") || has_fixed("--lite-mode") ||
+      has_fixed("--disable-optimizing-compilers")) {
+    remove_exact("--no-turbolev");
+  }
+  if (has_any("--no-turbolev")) {
+    remove_exact("--no-turbolev-untagged-phis");
+    remove_exact("--no-turbolev-truncated-int32-phis");
+    remove_exact("--no-turbolev-non-eager-inlining");
+    remove_exact("--no-turbolev-non-eager-loop-peeling");
+    remove_exact("--no-turbolev-eager-loop-peeling-osr");
+    remove_exact("--maglev-range-verification");
+    remove_exact("--no-maglev-range-analysis");
+  }
+  if (has_fixed("--no-maglev")) {
+    remove_exact("--maglev");
+    remove_exact("--maglev-future");
+    remove_exact("--stress-maglev");
+  }
+  if (has_any("--maglev") || has_any("--maglev-future") ||
+      has_any("--stress-maglev") || has_any("--maglev-as-top-tier") ||
+      has_fixed("--jitless") || has_fixed("--lite-mode") ||
+      has_fixed("--disable-optimizing-compilers")) {
+    remove_exact("--no-maglev");
+  }
+  if (has_any("--no-maglev")) {
+    remove_exact("--always-osr-from-maglev");
+    remove_exact("--optimize-maglev-optimizes-to-turbofan");
+  }
+  if (has_any("--no-turbolev") && has_any("--no-maglev")) {
+    remove_exact("--maglev-disable-builtin-reducers");
+  }
   if (trace_guard == TraceGuardMode::kApply) {
     GuardCompilerTraceFlags(flags, fixed_args);
   }
@@ -1938,31 +1981,65 @@ std::vector<std::string> RandomD8Flags(
   }
   maybe(kFlagsPrivateFieldBytecodes, "--private-field-bytecodes");
   if (profile == D8FlagProfile::kTurbolev) {
+    const bool fixed_optimizing_off =
+        ContainsFlag(fixed_args, "--jitless") ||
+        ContainsFlag(fixed_args, "--lite-mode") ||
+        ContainsFlag(fixed_args, "--disable-optimizing-compilers");
+    const bool allow_no_turbolev =
+        !fixed_optimizing_off && !ContainsFlag(fixed_args, "--turbolev") &&
+        !ContainsFlag(fixed_args, "--turbolev-future") &&
+        !ContainsFlag(fixed_args, "--no-turbolev") &&
+        !ContainsFlag(fixed_args, "--no-turbofan") &&
+        !ContainsFlag(fixed_args, "--maglev-as-top-tier");
+    const bool no_turbolev =
+        ContainsFlag(fixed_args, "--no-turbolev") ||
+        (allow_no_turbolev && maybe(kFlagsNoTurbolev, "--no-turbolev"));
+    const bool allow_no_maglev =
+        !fixed_optimizing_off && !ContainsFlag(fixed_args, "--maglev") &&
+        !ContainsFlag(fixed_args, "--maglev-future") &&
+        !ContainsFlag(fixed_args, "--stress-maglev") &&
+        !ContainsFlag(fixed_args, "--maglev-as-top-tier") &&
+        !ContainsFlag(fixed_args, "--no-maglev");
+    const bool no_maglev =
+        ContainsFlag(fixed_args, "--no-maglev") ||
+        (allow_no_maglev && maybe(kFlagsNoMaglev, "--no-maglev"));
     maybe(kFlagsTurboVerify, "--turbo-verify");
     maybe(kFlagsTurboVerifyAllocation, "--turbo-verify-allocation");
     // Turbolev builds its graph with the Maglev graph builder, so the builtin
     // reducers of Maglev apply to it too.
-    maybe(kFlagsTurbolevDisableBuiltinReducers,
-          "--maglev-disable-builtin-reducers");
+    if (!no_turbolev || !no_maglev) {
+      maybe(kFlagsTurbolevDisableBuiltinReducers,
+            "--maglev-disable-builtin-reducers");
+    }
     const bool small_size_zero = maybe(kFlagsTurbolevSmallInlinedSizeZero,
                                        "--max-inlined-bytecode-size-small=0");
     maybe(kFlagsVerifyTurboshaft, "--verify-turboshaft");
     maybe(kFlagsTurboshaftVerifyReductions, "--turboshaft-verify-reductions");
-    maybe(kFlagsMaglevRangeVerification, "--maglev-range-verification");
-    maybe(kFlagsAlwaysOsrFromMaglev, "--always-osr-from-maglev");
+    if (!no_turbolev) {
+      maybe(kFlagsMaglevRangeVerification, "--maglev-range-verification");
+    }
+    if (!no_maglev) {
+      maybe(kFlagsAlwaysOsrFromMaglev, "--always-osr-from-maglev");
+    }
     maybe(kFlagsNoAdditiveSafeIntFeedback, "--no-additive-safe-int-feedback");
-    maybe(kFlagsNoTurbolevUntaggedPhis, "--no-turbolev-untagged-phis");
-    maybe(kFlagsNoTurbolevTruncatedInt32Phis,
-          "--no-turbolev-truncated-int32-phis");
-    maybe(kFlagsNoTurbolevNonEagerInlining, "--no-turbolev-non-eager-inlining");
-    maybe(kFlagsNoTurbolevLoopPeeling, "--no-turbolev-non-eager-loop-peeling");
-    maybe(kFlagsNoTurbolevOsrLoopPeeling,
-          "--no-turbolev-eager-loop-peeling-osr");
+    if (!no_turbolev) {
+      maybe(kFlagsNoTurbolevUntaggedPhis, "--no-turbolev-untagged-phis");
+      maybe(kFlagsNoTurbolevTruncatedInt32Phis,
+            "--no-turbolev-truncated-int32-phis");
+      maybe(kFlagsNoTurbolevNonEagerInlining,
+            "--no-turbolev-non-eager-inlining");
+      maybe(kFlagsNoTurbolevLoopPeeling,
+            "--no-turbolev-non-eager-loop-peeling");
+      maybe(kFlagsNoTurbolevOsrLoopPeeling,
+            "--no-turbolev-eager-loop-peeling-osr");
+    }
     maybe(kFlagsNoTurboshaftLoadElimination,
           "--no-turboshaft-load-elimination");
     maybe(kFlagsNoTurboshaftLoopUnrolling, "--no-turboshaft-loop-unrolling");
-    maybe(kFlagsOptimizeMaglevToTurbofan,
-          "--optimize-maglev-optimizes-to-turbofan");
+    if (!no_maglev) {
+      maybe(kFlagsOptimizeMaglevToTurbofan,
+            "--optimize-maglev-optimizes-to-turbofan");
+    }
     // --single-threaded and --assert-types turn off concurrent compilation. V8
     // also resets flags with a warning when concurrent inlining is on.
     if (!single_threaded && !assert_types) {
@@ -1996,7 +2073,9 @@ std::vector<std::string> RandomD8Flags(
                 "--max-inlined-bytecode-size-small-with-heapnum-in-out",
                 kFlagsTurbolevHeapNumInlinedSizeMin,
                 kFlagsTurbolevHeapNumInlinedSizeMax);
-    maybe(kFlagsNoMaglevRangeAnalysis, "--no-maglev-range-analysis");
+    if (!no_turbolev) {
+      maybe(kFlagsNoMaglevRangeAnalysis, "--no-maglev-range-analysis");
+    }
     maybe(kFlagsNoStringConcatEscapeAnalysis,
           "--no-turboshaft-string-concat-escape-analysis");
     maybe(kFlagsInstructionScheduling, "--turbo-instruction-scheduling");
