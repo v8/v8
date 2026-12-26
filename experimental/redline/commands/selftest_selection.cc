@@ -5786,6 +5786,45 @@ void CheckEs2025Closures(Checker* checker) {
       scodec_ok,
       scodec_ok ? "" : (ok ? "missing StringCodecSearch feature" : err));
 
+  auto oview = sample("OptimizedViewOps", 240, 10890, &ok, &err);
+  const bool oview_ok = ok && any_has(oview, "new DataView(") &&
+                        any_has(oview, "get maxByteLength()") &&
+                        any_has(oview, "%OptimizeOsr()") &&
+                        any_has(oview, "%OptimizeFunctionOnNextCall(") &&
+                        any_has(oview, "DataView.prototype.") &&
+                        any_has(oview, ".match(") &&
+                        any_has(oview, "Array.isArray(") &&
+                        any_has(oview, "[Symbol.species]: function()") &&
+                        any_has(oview, ".from(") && any_has(oview, ".set(") &&
+                        any_has(oview, "Atomics.waitAsync(") &&
+                        any_has(oview, "new BigInt64Array(");
+  bool oview_nonative_ok = true;
+  if (Generator* g = generators->Find("OptimizedViewOps")) {
+    for (uint64_t i = 0; i < 40; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + 10940 + i);
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.max_depth = 0;
+      ctx.natives = false;
+      ctx.out = &tree->root()->body;
+      if (g->Generate(ctx, ctx.out)) {
+        if (fast::Print(tree->root()).find('%') != std::string::npos) {
+          oview_nonative_ok = false;
+        }
+      }
+    }
+  }
+  checker->Check(
+      "OptimizedViewOps: emits DataView, builtin reductions, RAB/GSAB "
+      "species/subclass, waitAsync, and respects ctx.natives",
+      oview_ok && oview_nonative_ok,
+      (oview_ok && oview_nonative_ok)
+          ? ""
+          : (!oview_ok ? (ok ? "missing OptimizedViewOps feature" : err)
+                       : "emitted % intrinsic when ctx.natives is false"));
+
   bool srepr_reuse_ok = false;
   bool srepr_nonative_ok = true;
   if (Generator* g = generators->Find("StringReprOps")) {

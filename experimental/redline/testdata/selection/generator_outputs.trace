@@ -80,18 +80,18 @@ Destructuring	3	bde142ab90e50434	let n = 42; let s = "text"; let a = [1, 2, 3]; 
 Destructuring	4	7116ad255307c56f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 FunctionDecl	0	f17d889d5590a3e6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 FunctionDecl	1	7da69288420827d7	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-FunctionDecl	2	3890929a431849b3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-FunctionDecl	3	c72ba2868cca2982	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-FunctionDecl	4	c12fcdc712143b81	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ArrowDecl	0	c1cd8db18532d313	let n = 42; let f0 = function(a0 = (-2.8230217440715775), a1) {   clas
-ArrowDecl	1	c4d5d1ca9028204c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+FunctionDecl	2	8fa6fa2f6eba27f8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+FunctionDecl	3	a427456033b64dcf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+FunctionDecl	4	3e3391590847b421	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ArrowDecl	0	2e40c646ff9ca18d	let n = 42; var f0 = function(a0 = (-2.8230217440715775), a1) {   cons
+ArrowDecl	1	a615f85347a7bcf2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowDecl	2	4c4db2993039c0bf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowDecl	3	bc42003897625f04	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ArrowDecl	4	f2ce90a4a9e8069e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ClassDecl	0	bd7d6c24fac9ceaf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ClassDecl	1	ab17ebd22116cf74	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ClassDecl	2	75f0ff1db2d3c576	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ClassDecl	3	dfeecbc76be9f132	let n = 42; let s = "text"; class C0 extends Date {   constructor(a0)
+ArrowDecl	4	1026e243f780633d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ClassDecl	0	235dc2bd683e2cef	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ClassDecl	1	c30d7fe68413941b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ClassDecl	2	32fec4ce052bdc98	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ClassDecl	3	be2b10e0449a33eb	let n = 42; let s = "text"; const C0 = class extends Date {   construc
 ClassDecl	4	c2a1ec59f45e68be	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 PrivateAccess	0	3c1110bad16d326d	noop
 PrivateAccess	1	3c1110bad16d326d	noop
@@ -113,14 +113,14 @@ LiteralMember	1	3c1110bad16d326d	noop
 LiteralMember	2	3c1110bad16d326d	noop
 LiteralMember	3	3c1110bad16d326d	noop
 LiteralMember	4	3c1110bad16d326d	noop
-Iife	0	bd14183d678c0b40	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Iife	1	572d7666ba319e5b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Iife	0	a4d098e33dea824d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Iife	1	023df71c04ffca0a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Iife	2	f01ab5bdc4676ef6	(function() {   f.prototype = f;   var v0 = %TurboshaftFloat64Constant
-Iife	3	d718a8c54241a4a3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Iife	4	2347d70fe9f4e2c4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Iife	3	7b0d11f3d14d4c0f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Iife	4	132b4a3f2a01437a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Closure	0	116b0d257d85db7b	let n = 42; let s = "text"; let v0 = 4440; let f0 = () => {   v0 &&= n
 Closure	1	af67afe0cd117cef	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Closure	2	3858485c8fca9ef4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Closure	2	1dcb2c368cdcd3e0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Closure	3	96206766ad44f396	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Closure	4	79b2798e2641ea2d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 BinaryOp	0	441b5cdd72f1e099	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -263,61 +263,61 @@ UnboundMethodCall	1	714dd070cae1117b	let n = 42; let s = "text"; let a = [1, 2, 
 UnboundMethodCall	2	afac602b6dd589a9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 UnboundMethodCall	3	603e8514533bcb4d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 UnboundMethodCall	4	12d7bbf37bb36077	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-BuiltinOverwrite	0	4f10ce5604b684e7	let n = 42; let s = "text"; Number.isInteger = function(a0, a1) {   a0
+BuiltinOverwrite	0	c9962df73cb495d5	let n = 42; let s = "text"; Number.isInteger = function(a0, a1) {   va
 BuiltinOverwrite	1	8cfd457c27ea62c6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 BuiltinOverwrite	2	875773ed18a8cb35	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 BuiltinOverwrite	3	599d3b900c54119c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-BuiltinOverwrite	4	63a202124c84611b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+BuiltinOverwrite	4	2a45a4f17b540151	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ConstructorFunction	0	7ff8f4e7edc42ec8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ConstructorFunction	1	ead2254f62253cbb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ConstructorFunction	2	27ba360032616c51	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ConstructorFunction	3	a0e8c8b57db20098	let n = 42; function C0(a0, a1) {   if (!new.target) {     return new
 ConstructorFunction	4	d5051410ef29daef	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 CountedLoop	0	b7c0c5c74698b3aa	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CountedLoop	1	dbc54c697782b465	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CountedLoop	2	76ce00b6a4a15a2c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CountedLoop	1	9eb4ac3fa7a00499	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CountedLoop	2	65ec0ee0b99f55af	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 CountedLoop	3	5b75c265e794bb6f	for (let i0 = 0; i0 < (-28.75); i0++) {   function f0(a0, a1, a2) {
 CountedLoop	4	764fd7fbf0d3232c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WhileLoop	0	ebc125e7f384be02	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WhileLoop	1	80404a74cd52c022	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-WhileLoop	2	1307395cbed28b04	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WhileLoop	2	1ba5b1ca475a8ef1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WhileLoop	3	7375e893c775e9a9	let n = 42; let s = "text"; let a = [1, 2, 3]; let n0 = 0; while ("a"
-WhileLoop	4	82f1d0bc56727153	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WhileLoop	4	bcd410e5a59b4e6e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForOf	0	5ea54326fcb35ee7	for (let e0 of Object.keys(Proxy)) {   let t0 = e0 ** e0;   let t1 = M
-ForOf	1	09863ca63f037925	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOf	1	2ec23e96986dfe7d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForOf	2	3f8e50ddde9ae951	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOf	3	d259c76700dc652e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOf	4	419bb0485516f9a1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOf	3	4cc25f64d36178d4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOf	4	426b5d8c01b9c8f6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForIn	0	e6366b5657181a7b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForIn	1	0361ee1ba57fa2d0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForIn	2	cda1563c792262f8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForIn	3	5edb1913e1768ef4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForIn	4	d50ca68500e7dddb	let n = 42; let s = "text"; let a = [1, 2, 3]; for (let k0 in [n, ,])
+ForIn	3	7db50214c4e564a6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForIn	4	63ca490cca07be3c	let n = 42; let s = "text"; let a = [1, 2, 3]; for (let k0 in [n, ,])
 IfElse	0	5f78f9c3038fdfdb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 IfElse	1	f5c8a55b5d95a844	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-IfElse	2	7676743af1e6bca9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-IfElse	3	5e0f77426d9839a5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-IfElse	4	97fe2b73e2d3766f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Switch	0	b182cd68fb082ca9	let n = 42; switch (f) {   case 887:     function wrap0(f0) {       if
-Switch	1	1b6d2130db3ba162	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Switch	2	c866b53cb0a5a724	let n = 42; let s = "text"; switch (s) {   case 1:     try {       for
-Switch	3	f161f034ccfbc119	let n = 42; switch (n) {   case 7:     %WasmArray();   case [40917, ,
-Switch	4	becc8e9c5da63ede	let n = 42; let s = "text"; let a = [1, 2, 3]; switch (undefined) {
-TryCatch	0	ce39eafd863920ef	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-TryCatch	1	a3719ea063338057	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-TryCatch	2	050fb3b8b6569812	let n = 42; try {   const v0 = 5;   throw f; } catch (e0) {   ({__prot
+IfElse	2	0d427fe0f9068685	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+IfElse	3	7a7b429b82c98bfa	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+IfElse	4	1ac0e5c820a71261	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Switch	0	cb4ed702f9385ac4	let n = 42; switch (f) {   case 59:     function wrap0(f0) {       if
+Switch	1	9fb605506b908341	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Switch	2	6eea30be155ec1b4	let n = 42; let s = "text"; switch (s) {   case 45402:     let r0;
+Switch	3	e17797706cf2af2b	let n = 42; switch (n) {   case 10000000000:     gc({execution: "async
+Switch	4	bbc6beea55b6200a	let n = 42; let s = "text"; let a = [1, 2, 3]; switch (undefined) {
+TryCatch	0	162bf2bd916ab678	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryCatch	1	5f87de5221e46bde	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryCatch	2	5d3372ef06d53c6a	let n = 42; try {   const v0 = 5;   throw f; } catch (e0) {   ({__prot
 TryCatch	3	0e15f57e7e15bdd2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-TryCatch	4	4dce60d1cd0feb68	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryCatch	4	53e499f335ebfdd0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Throw	0	900a6aec15de6d09	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Throw	1	7e0bef672496e132	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Throw	2	311f5fba25b98410	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Throw	3	e61b9900cc19a7d0	try {   throw f; } catch (e0) {   for (let i0 = 0, j0 = 8; i0 < j0; i0
 Throw	4	cc20ba700e94fb91	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LabeledBlock	0	476d135f1e2d360f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-LabeledBlock	1	05dc74b87adcab04	let n = 42; let s = "text"; L0: {   let f0 = function(a0 = s && s, a1)
+LabeledBlock	1	bc587638751668d7	let n = 42; let s = "text"; L0: {   const f0 = function(a0 = s && s, a
 LabeledBlock	2	da97e6d95148c276	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LabeledBlock	3	4c17a5ea9e9cea79	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-LabeledBlock	4	b226cc073c34aed2	let n = 42; let s = "text"; L0: {   function C0(a0, a1) {     if (!new
+LabeledBlock	4	af7716c34f1406ef	let n = 42; let s = "text"; L0: {   const it0 = {[Symbol.iterator]() {
 Return	0	9b75efc7af0754a3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Return	1	02223ac37ebd395b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Return	2	cfd8d1498b941fd6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -328,7 +328,7 @@ BreakContinue	1	55750c67a65f7004	let n = 42; let s = "text"; let a = [1, 2, 3]; 
 BreakContinue	2	43c6181a6fa7e0e0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 BreakContinue	3	cb3fdbf3321f5660	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 BreakContinue	4	395cda4b99f4c5ad	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitOptimize	0	cf5077e670f01b7b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitOptimize	0	690e04ca52228c8c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JitOptimize	1	235335777d96ad5b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JitOptimize	2	a7295466a2d3b344	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JitOptimize	3	1f33be8ce1178a44	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -343,41 +343,41 @@ Deopt	1	4bc84ef2c7e1ee7b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = 
 Deopt	2	6f7d6d7d38617b7e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Deopt	3	510e90f57e29b741	let n = 42; %DeoptimizeFunction(f); let s = "text"; let a = [1, 2, 3];
 Deopt	4	aeff274f9cb69dbd	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-OsrLoop	0	801c817f7dcd19a7	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-OsrLoop	1	c35eaaf9eb7610d1	let n = 42; let s = "text"; function f0() {   for (let i0 = 0; i0 < 5;
+OsrLoop	0	6ea8c43d811f7867	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+OsrLoop	1	bd70f55f68f81ffa	let n = 42; let s = "text"; function f0() {   for (let i0 = 0; i0 < 10
 OsrLoop	2	f6c46c45525f73b2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-OsrLoop	3	30fe99d3406bf961	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+OsrLoop	3	63d4ddc942989e45	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 OsrLoop	4	883c20f1bcde0143	for (let i0 = 0; i0 < 100; i0++) {   if (i0 === 11) {     %OptimizeOsr
-JitTricky	0	c8674455ffa7c5ae	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitTricky	1	c2ff36da8f067e0f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitTricky	2	e53540f380c401b5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitTricky	3	e2d01ebd8962f110	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-JitTricky	4	a5a6291dbde05909	let n = 42; function f0(i0, a0, a1) {   let a = "\\n";   function kf0(
-LazyDeopt	0	6d4de717bb9ee6ca	let n = 42; let s = "text"; let c0 = 0; function f0(a0, a1 = [], ...a2
-LazyDeopt	1	9888c84ca7e84a93	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitTricky	0	f9bdb67d5e48c3ed	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitTricky	1	cfabb189a9c446b4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitTricky	2	9afd0bcbc7cb4098	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitTricky	3	293d32564fa7bf2c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+JitTricky	4	39a93d85460aa0f4	let n = 42; function f0(i0, a0, a1) {   let a = "\\n";   function kf0(
+LazyDeopt	0	f0a5c0ee78cdd7e0	let n = 42; let s = "text"; let c0 = 0; function f0(a0, a1 = [], ...a2
+LazyDeopt	1	dda05bf851882bad	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LazyDeopt	2	ce3509bc17208f3c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-LazyDeopt	3	1ac31f7a9aa4d1f8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-LazyDeopt	4	0f5c0a943126c4ce	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+LazyDeopt	3	0ca9bc6660e6c40a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+LazyDeopt	4	db32de0c5153536b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HotLoop	0	031c4b4cf77dd0d8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HotLoop	1	92bae0d3b4705f59	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HotLoop	2	cac968387bb65b9c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HotLoop	3	a9ee93791bf52008	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HotLoop	4	36849d391804f750	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-DestructuringAssign	0	7999439711f67d3a	let n = 42; let s = "text"; ({"42": f, length: s, ...n} = []); let a =
-DestructuringAssign	1	c15c01b824943cad	let n = 42; let s = "text"; [f, n[s] = s, n.b, n] = [{__proto__: {size
+DestructuringAssign	0	5b6d213ef32ed645	let n = 42; let s = "text"; ({"42": f, length: n} = []); let a = [1, 2
+DestructuringAssign	1	1effea59e4a1d3a5	let n = 42; let s = "text"; [n, , f, s] = [, n, 4]; let a = [1, 2, 3];
 DestructuringAssign	2	ab89a8524624fabb	({d: f.length, [Symbol.species]: f} = f); let n = 42; let s = "text";
 DestructuringAssign	3	b71c60a6e673d0fb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DestructuringAssign	4	1676f7d3349116d1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOfPattern	0	e0219048d5bbb14b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOfPattern	1	53b583be8b4c1eab	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOfPattern	2	616aa13b860fa2d5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOfPattern	3	b0e20af02860fed0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOfPattern	0	aea043d5ef2aa3d0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOfPattern	1	4cd68acc01693aa8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOfPattern	2	a15903efbd03153d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOfPattern	3	76a47f9231487db6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForOfPattern	4	ea54d0d41ab2f482	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 EvalCode	0	ddfffa4976a417c4	eval("this.e = (-1073741825); let s0 = \"size\";"); let n = 42; let s
-EvalCode	1	c73c48ae956bc0a5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-EvalCode	2	851b95c5f7aa2692	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-EvalCode	3	97860178bdc168b3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-EvalCode	4	c585da5b0b63cf05	let n = 42; let s = "text"; try {   eval("function caller0() { let r0
+EvalCode	1	69762cfd6d34faaa	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+EvalCode	2	ccd7c92586369acc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+EvalCode	3	166a930197c3ce0d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+EvalCode	4	2aeecd2c202b1087	let n = 42; let s = "text"; try {   eval("function caller0() { let r0
 SharedNameDecl	0	ba615c21ed81f40f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedNameDecl	1	3c1110bad16d326d	noop
 SharedNameDecl	2	8d4c1f2dc236703f	let n = 42; let s = "text"; let a = [1, 2, 3]; let b = n; let o = {x:
@@ -389,9 +389,9 @@ BuiltinReassign	2	b55fbfac78c3db56	let n = 42; let s = "text"; let a = [1, 2, 3]
 BuiltinReassign	3	dba8992b47dba674	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 BuiltinReassign	4	47f44f819ef98c86	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 RealmEval	0	12e3795128cd57cc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RealmEval	1	efe91678b2d396ef	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RealmEval	1	3e0797cd769c6bf9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 RealmEval	2	54f8a6a8ef85f1e3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RealmEval	3	454d5510e928c1cf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RealmEval	3	99a82da49735cba1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 RealmEval	4	94452c467e696a78	const src0 = "WeakMap.length <<= 53;"; try {   Realm.shared = f; } cat
 NativeCall	0	b797d10ee36199b2	let n = 42; let s = "text"; let a = [1, 2, 3]; let v0 = %ConstructSlic
 NativeCall	1	612e22c45d0f76fe	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -428,18 +428,18 @@ FreezeSeal	1	5171b5cf702ad031	let n = 42; let s = "text"; let a = [1, 2, 3]; let
 FreezeSeal	2	d77afd5f550b35fb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 FreezeSeal	3	7eb0b5437d884d92	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 FreezeSeal	4	120306472db0f582	let n = 42; let s = "text"; let a = [1, 2, 3]; Object.preventExtension
-ProxyDecl	0	264fca8aac8a1d81	let proxy0 = new Proxy({}, {getPrototypeOf(t0, k0) {   []["reduce"](as
-ProxyDecl	1	898e2a4cb6a35dc4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProxyDecl	2	e3dc688f1d3dd8cc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ProxyDecl	0	ac9ade1d73bf8f86	let proxy0 = new Proxy({}, {getPrototypeOf(t0, k0) {   []["reduce"](as
+ProxyDecl	1	5ee2f6434334dd57	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ProxyDecl	2	2d5911258721ab17	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ProxyDecl	3	efd319a355b37a7b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProxyDecl	4	c172aec548bfe9e1	let n = 42; let s = "text"; let proxy0 = new Proxy(n, {getPrototypeOf(
+ProxyDecl	4	4124eba3746867eb	let n = 42; let s = "text"; let b = new Proxy(n, {getPrototypeOf(t0, k
 With	0	3d4111e14493e191	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-With	1	66e2634413fec5ea	let n = 42; with (f) {   const o0 = {callee: 3.5};   o0.q0 = 0;   cons
+With	1	b212e37fcd9fa4cc	let n = 42; with (f) {   const o0 = {callee: 3.5};   o0.q0 = 0;   cons
 With	2	913a3d05a9d39a06	let n = 42; let s = "text"; let a = [1, 2, 3]; with ([, , , , n, 16777
 With	3	9d6bb99b96c2c13d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 With	4	334fee3657aa6b2a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ShapeChange	0	e8ad09f66d7c5a57	let n = 42; let s = "text"; let a = [1, 2, 3]; let obj0 = {["__proto__
-ShapeChange	1	327ecb3aed44ba57	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ShapeChange	0	b98dc7b9bb115629	let n = 42; let s = "text"; let a = [1, 2, 3]; let obj0 = {["__proto__
+ShapeChange	1	53b923a6c21ae385	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ShapeChange	2	e6b07933e4537fd0	let n = 42; const o0 = {y: f}; const o1 = {y: f, p0: n}; const o2 = {y
 ShapeChange	3	54a44e42086b73cb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ShapeChange	4	17b73285ec063c98	let n = 42; let s = "text"; const o0 = {callee: s}; const o1 = {callee
@@ -449,9 +449,9 @@ Eval	2	2ce06d76913e52d7	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {
 Eval	3	26a36bdee67277b8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Eval	4	c6e8e055531f54ab	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Recursion	0	bdb6556219c415af	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Recursion	1	7643d3172a191e33	let n = 42; let s = "text"; function rec0(d0) {   let s0 = %ConstructI
+Recursion	1	0f3c27d7e4a9a76c	let n = 42; let s = "text"; function rec0(d0) {   let s0 = %ConstructI
 Recursion	2	f8990874646a1360	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Recursion	3	807cbccfedddd25f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Recursion	3	82efd92486cf6f8f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Recursion	4	e21d205ccc50892e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WrapperChain	0	6cb82220a6441ff5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WrapperChain	1	30c4df9a7d931a60	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -491,38 +491,38 @@ Yield	4	3c1110bad16d326d	noop
 AsyncIife	0	9c3b1571a50dfc2d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AsyncIife	1	bcad9d893708e99b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AsyncIife	2	9062779bdb18b973	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-AsyncIife	3	c51d4953e87bee62	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-AsyncIife	4	ebaa036cf95247a0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+AsyncIife	3	1c3dfa13a5808db7	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+AsyncIife	4	0543d29e02d1bde1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 GeneratorIterate	0	f4e10ff16fbf32a0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-GeneratorIterate	1	b13c5ecbf0bc3227	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-GeneratorIterate	2	2b1dc3c1d3e4a345	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-GeneratorIterate	3	c625b6b64e4785b1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-GeneratorIterate	4	00b18001c471e7eb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PromiseThen	0	743e6fe7bdc985c0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PromiseThen	1	745188b7cd4c6e20	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PromiseThen	2	7a78177aa10ac71c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+GeneratorIterate	1	dfd23ac8f188e87e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+GeneratorIterate	2	98e87e9d5692b865	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+GeneratorIterate	3	639255e1d19abdda	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+GeneratorIterate	4	621d196321ceb909	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PromiseThen	0	03478d301e13576d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PromiseThen	1	42bff51fb825a0f0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PromiseThen	2	c77258c3b80e7abf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 PromiseThen	3	13f12abbcf8570b1	let n = 42; let s = "text"; let p0 = Promise.resolve(/(?<x>a)\k<x>/).t
-PromiseThen	4	6e8e63748b9d202a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PromiseOps	0	36374e018f513107	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PromiseOps	1	7bd2bc5648d3e3c0	let n = 42; Promise.reject(/(?<=^|(?<!.\x7f)0)(?<!(?!.*$\u0041*?|7*\\?
-PromiseOps	2	eda0c37c208cbbff	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PromiseOps	3	6696efca7fe5bd96	let n = 42; let s = "text"; async function* g0() {   yield f;   yield
+PromiseThen	4	68c0c9f239cc4ba6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PromiseOps	0	c8a657747f75cd70	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PromiseOps	1	242a6a7fcfdf8ecf	let n = 42; Promise.reject(/(?<=^|(?<!.\x7f)0)(?<!(?!.*$\u0041*?|7*\\?
+PromiseOps	2	4624a57fb89733c2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PromiseOps	3	e8d21080eb13339b	let n = 42; let s = "text"; async function* g0() {   yield f;   yield
 PromiseOps	4	e63d8971c7080030	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HostObjectDecl	0	6d910940207bd731	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-HostObjectDecl	1	f4fc84f23be67f05	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+HostObjectDecl	1	ac2d61881695daad	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HostObjectDecl	2	2825c2433ceddce2	let n = 42; let s = "text"; let io0 = d8.test.createInterceptorObject(
 HostObjectDecl	3	40e96b6509ebb5a5	let aco0 = d8.test.createAccessCheckedInterceptorObject(true, function
 HostObjectDecl	4	cefd354aa4dde537	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-WorkerSpawn	0	1be78605c9c25a11	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WorkerSpawn	0	bbbda05f496d3923	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WorkerSpawn	1	d42002551bd22b80	let sab0 = new SharedArrayBuffer(16); let view0 = new Int32Array(sab0)
-WorkerSpawn	2	9750beb39310319e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-WorkerSpawn	3	e1668aa54d984479	let n = 42; let s = "text"; let sab0 = new SharedArrayBuffer(16); let
-WorkerSpawn	4	b1b9ed62444a1816	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WorkerSpawn	2	75202003e61c14c3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WorkerSpawn	3	77ff7c0f8ae4a4ad	let n = 42; let s = "text"; let sab0 = new SharedArrayBuffer(16); let
+WorkerSpawn	4	dde0ba85a73370ca	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ConcurrentWorker	0	a093407b448f4fd9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ConcurrentWorker	1	807dd668031425fd	let sab0 = new SharedArrayBuffer(4056); let view0 = new Uint8ClampedAr
-ConcurrentWorker	2	b95993291c43ddf2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ConcurrentWorker	3	0b99ea344c285d9d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ConcurrentWorker	4	6c975a9ea11fc18d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	1	d3f1333bbfe0ef88	let sab0 = new SharedArrayBuffer(4056); let view0 = new Uint8ClampedAr
+ConcurrentWorker	2	614e58aa3237065a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	3	7884b91ae53e0c8a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	4	12a5c85fc197694b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowStore	0	cd13f14f213281ec	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowStore	1	90d1b5f791bc451a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowStore	2	a4fffcec12d7212e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -539,9 +539,9 @@ CrossContextPrivateStore	2	645431b72c1adedc	let n = 42; let s = "text"; let a = 
 CrossContextPrivateStore	3	a64f882b906aff40	let n = 42; class Base0 {   constructor(o3) {     return {};   } } cla
 CrossContextPrivateStore	4	e04983e291d91f92	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 UsingDecl	0	364ec4d55dac8a21	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-UsingDecl	1	35098640f4e59564	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-UsingDecl	2	da97ef47bdc7198c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-UsingDecl	3	1fbfc07b4d1fb3a0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+UsingDecl	1	3b650147c86d0b15	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+UsingDecl	2	75fb563b74f30c9a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+UsingDecl	3	c02c53f2a38762e0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 UsingDecl	4	9140fcdd0be8ba4e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AwaitUsingDecl	0	3c1110bad16d326d	noop
 AwaitUsingDecl	1	3c1110bad16d326d	noop
@@ -575,7 +575,7 @@ IterableDecl	3	0661f8c7d86356f0	let n = 42; let s = "text"; let a = [1, 2, 3]; l
 IterableDecl	4	ba612b1e81caab9e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DisposableDecl	0	c77266d1a5e14e53	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DisposableDecl	1	e5411d2ca53a8b2d	let n = 42; let s = "text"; let a = [1, 2, 3]; class D0 {   [Symbol.di
-DisposableDecl	2	7307de45de2a056b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+DisposableDecl	2	184135f9b07010dc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DisposableDecl	3	dbd1eac52e75df5b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DisposableDecl	4	c0b30538a950f3c2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AsyncDisposableDecl	0	8270a496d29589e0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -593,9 +593,9 @@ ResizableBuffer	1	369ffe09a34c57b0	let n = 42; let s = "text"; let a = [1, 2, 3]
 ResizableBuffer	2	34e617cdfc971e23	let n = 42; let s = "text"; const gsab0 = new SharedArrayBuffer(2810,
 ResizableBuffer	3	d2b73eb085427a5f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ResizableBuffer	4	52a8fa348df3487c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOfUsing	0	d0e764d930b6221c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOfUsing	0	2736763b639babd7	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForOfUsing	1	05f60ca7240a3495	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ForOfUsing	2	b62c7234546c869e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ForOfUsing	2	3839d00b1f8fdb22	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForOfUsing	3	6d5fc9b23496edca	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ForOfUsing	4	b65bee63a78695a5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 DisposableStackOps	0	a37cb891c3aa2fa2	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -633,6 +633,11 @@ StringCodecSearch	1	b90bdd559d4cb10d	let n = 42; let s = "text"; let a = [1, 2, 
 StringCodecSearch	2	8ae269ff15fcca96	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 StringCodecSearch	3	19dbe18b5816450d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 StringCodecSearch	4	1fc8052e64c2a385	let n = 42; let s = "text"; let b640; try {   b640 = ("€" + ("+/09".
+OptimizedViewOps	0	bf44c52d977f1edc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+OptimizedViewOps	1	fa184e431b1a0fc6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+OptimizedViewOps	2	2178663c693484dc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+OptimizedViewOps	3	c0ef6b969660f8e9	let rab0; try {   rab0 = new ArrayBuffer(64, {maxByteLength: 128}); }
+OptimizedViewOps	4	b4f6a5eddeaaf7cf	let n = 42; function brf0(s0, p0, a0, x0, y0) {   let fm0 = String.pro
 TurboshaftConstantDecl	0	e9b98c151e385ea4	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 TurboshaftConstantDecl	1	fabc1ff72bd0f463	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 TurboshaftConstantDecl	2	aaa02c86c549297c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -644,7 +649,7 @@ Imitation	2	618e3193e520b6be	let n = 42; let s = "text"; let a = [1, 2, 3]; let 
 Imitation	3	8114077d0cc59a55	let n = 42; let s = "text"; let w0 = {valueOf() {   function C0() {
 Imitation	4	e77c521769c49889	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LiteralFactory	0	fc5777ea3ef3d515	let n = 42; let s = "text"; function mk0(a0) {   const r0 = Promise.pr
-LiteralFactory	1	ec10fbfdcde380d1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+LiteralFactory	1	da00858623b9b5c3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LiteralFactory	2	a33361897c6cee80	let n = 42; let s = "text"; let a = [1, 2, 3]; function mk0(a0, a1) {
 LiteralFactory	3	9b48a583183c3d29	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LiteralFactory	4	1232b1c48602e526	let n = 42; function mk0(a0, a1, a2) {   function rec0(d0) {     let e
@@ -658,20 +663,20 @@ NumberChain	1	a24fe11f95b8d3db	let n = 42; let s = "text"; let a = [1, 2, 3]; le
 NumberChain	2	598c0922a856912d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 NumberChain	3	0d56645159db1663	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 NumberChain	4	4bb80fc176b46d50	let n = 42; let s = "text"; let a = [1, 2, 3]; let t0 = 4.709171383156
-TryFinally	0	c6dbe3db525b2893	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-TryFinally	1	b39e06317827ae5f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-TryFinally	2	11c42bafb37d56e9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryFinally	0	658e72fe0831cc38	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryFinally	1	b9bdaadc8ae96504	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryFinally	2	8af392814fa673fa	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 TryFinally	3	5c0da26cd4b293dd	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-TryFinally	4	4570c4415e955a70	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ComplexForLoop	0	72e65ed88d83e57b	let n = 42; for (let i0 = 0, j0 = 9, k0 = (-121.25);; i0++, j0--, k0 >
-ComplexForLoop	1	62ae71fd79e63158	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+TryFinally	4	6547e67f5a76a168	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ComplexForLoop	0	0b7871c0754c5fdb	let n = 42; for (let i0 = 0, j0 = 9, k0 = (-121.25);; i0++, j0--, k0 >
+ComplexForLoop	1	b8b78762c92da946	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ComplexForLoop	2	568c25cfcf2cd969	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ComplexForLoop	3	c29a6e3a7fdd99d3	for (let i0 = 0, j0 = 8; i0 < j0; i0++, j0--) {   var gsab0 = new Shar
+ComplexForLoop	3	95baccb5e1e47fab	for (let i0 = 0, j0 = 8; i0 < j0; i0++, j0--) {   try {     for (using
 ComplexForLoop	4	41d682a5b2267ee6	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-LabeledLoops	0	f5ab20e7aadb6fab	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+LabeledLoops	0	9c46379fbf184dd9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LabeledLoops	1	dc4bc2266586d052	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LabeledLoops	2	4d255a2a9d61f34c	let n = 42; let s = "text"; L0: {   for (const e0 of [s, s, s]) {
-LabeledLoops	3	2f0fb5672c22c0cd	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+LabeledLoops	3	9dce9e20effbb66e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LabeledLoops	4	01f0a214bfd409ee	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LoopCarriedValues	0	c075cf9a6d5a50f3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LoopCarriedValues	1	4d530494127c0f9d	const k0 = () => -16n; globalThis.s0 = k0; const s1 = {next: {x: undef
@@ -681,26 +686,26 @@ LoopCarriedValues	4	088a97698555ac65	let n = 42; let s = "text"; let a = [1, 2, 
 SymbolHook	0	a5b9a17615870980	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SymbolHook	1	9e28295de78deee3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SymbolHook	2	b269911bf549ecc1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-SymbolHook	3	853e9d92af8ead73	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-SymbolHook	4	8f4db43b7a008178	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SymbolHook	3	e818ed337cdc5a49	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SymbolHook	4	a9307c8b9649d0fc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 IteratorChain	0	e93d7b97f3ab163f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 IteratorChain	1	010bbce8f4b9ae83	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 IteratorChain	2	207b6ad015d99216	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 IteratorChain	3	0ebe3e844c6559d9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 IteratorChain	4	38e0107742091eb9	let n = 42; let s = "text"; let it0; try {   it0 = Iterator.from(new F
-CalleeInlining	0	8daf1c56d79194c1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CalleeInlining	1	249496cdcf29d034	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CalleeInlining	2	b78f4417d47dd7a5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CalleeInlining	3	6eb0ef65438b6e79	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-CalleeInlining	4	0cd05466db15a561	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CalleeInlining	0	224431093b61a706	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CalleeInlining	1	de7a614e78e92925	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CalleeInlining	2	98da6f5a1f2a54b8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CalleeInlining	3	985fb50aad33d43a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+CalleeInlining	4	7735fb4c25435228	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	0	6b00a8876b079440	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	1	a25962fe32acbf88	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	2	dea9b5c14f8d3dec	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-SharedCallee	3	67076605c4879e88	let n = 42; let s = "text"; const vs0 = []; try {   vs0.push((-3.49208
-SharedCallee	4	3eeb9b26fb2d7106	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SharedCallee	3	ec9f788da6b5d426	let n = 42; let s = "text"; const vs0 = []; try {   vs0.push((-3.49208
+SharedCallee	4	38fd6f026f5abe57	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 KeyedIc	0	0fc1861c5a9593c1	let n = 42; let s = "text"; let a = [1, 2, 3]; function kf0(o0, k0) {
 KeyedIc	1	875ac3852392c96f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-KeyedIc	2	3cbd55ddeef2fb57	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+KeyedIc	2	e19d8c66d8a634cf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 KeyedIc	3	56dc09aedbdd9825	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 KeyedIc	4	8d485b9c90f5ae43	let n = 42; function kf0(o0, k0, v0) {   o0[k0] = v0;   return v0; } f
 ValuePredicates	0	a80185befbd36ef3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -726,43 +731,43 @@ IndirectCallDispatch	4	c5dce846382aa712	let n = 42; let s = "text"; const t0 = (
 HigherOrderWrapper	0	93fd93b6b15d7f94	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HigherOrderWrapper	1	ba09d8f6b466840f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HigherOrderWrapper	2	bfb617ed1a9639c0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-HigherOrderWrapper	3	ac0183409e4adc2c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+HigherOrderWrapper	3	fb5c4c457e8b9668	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HigherOrderWrapper	4	8220c470b7b88b38	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-AsyncControlFlow	0	9e63e4b17cd9d3c9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+AsyncControlFlow	0	ab564418e497448a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AsyncControlFlow	1	4d24214f3bb09189	let n = 42; async function af0(a0) {   for (let i0 = 0; i0 < 3; i0++)
 AsyncControlFlow	2	03bb664457201da5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AsyncControlFlow	3	0e24562a6f4f9108	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 AsyncControlFlow	4	682691884a3ad801	let n = 42; let s = "text"; async function* af0(a0) {   for await (con
-RegExpPaths	0	552a7abbbab0b5d1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	1	053604bc585a6784	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	2	a4fab0e226e77488	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	3	f000d2d96acba18b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	0	0291bf437743a4b0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	1	88c1c4db4d36b508	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	2	c8de675fc958b290	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	3	3606d9ee340c7e8a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 RegExpPaths	4	a5a4d855429e752a	let n = 42; let s = "text"; let a = [1, 2, 3]; function f0() {   const
 SerializerRoundTrip	0	57b047717f3e6259	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SerializerRoundTrip	1	55dafd9e5dd3c2fc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SerializerRoundTrip	2	d14c5c3d85ca6322	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SerializerRoundTrip	3	567747e41534c866	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SerializerRoundTrip	4	6377481768a90091	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-FastApiCall	0	03fec2c75ee57a46	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-FastApiCall	1	ad5cc0478f729360	let n = 42; let s = "text"; let api0 = new d8.test.FastCAPI(); functio
+FastApiCall	0	1075a863fd3978fb	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+FastApiCall	1	d26c637f42ebd206	let n = 42; let s = "text"; let api0 = new d8.test.FastCAPI(); functio
 FastApiCall	2	230544e09310ac31	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 FastApiCall	3	ff9d319ca819bd75	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 FastApiCall	4	1d14c43cc90fced1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-HomomorphicFeedback	0	c734043d66698b63	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-HomomorphicFeedback	1	1382a778bcc25223	let n = 42; let s = "text"; let a = [1, 2, 3]; let o0 = {d: "-1"}; let
+HomomorphicFeedback	0	6b25fbc5ff1a3a12	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+HomomorphicFeedback	1	15e032a3254b62ab	let n = 42; let s = "text"; let a = [1, 2, 3]; let o0 = {d: "-1"}; let
 HomomorphicFeedback	2	516510657dba1c17	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-HomomorphicFeedback	3	0a4a17020bfe21a3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+HomomorphicFeedback	3	599c9cd649510c5d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 HomomorphicFeedback	4	8bf574becf28cce1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProtoAssignSeq	0	1c3ee8e35cb69ecc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProtoAssignSeq	1	8bd94346854c4d03	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProtoAssignSeq	2	1aa69b55fa8d4ca5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProtoAssignSeq	3	eeafc54b2d902950	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ProtoAssignSeq	4	d30497cce4c37be8	let n = 42; function f0(a0) {   class g0 extends a0 {}   const proto0
+ProtoAssignSeq	0	9327a04fd1615921	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ProtoAssignSeq	1	76daa246a9bc3e23	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ProtoAssignSeq	2	f52aedd4604b0c2a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ProtoAssignSeq	3	f960101f813d3b28	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ProtoAssignSeq	4	a7712679c7a2a2ab	let n = 42; function f0(a0) {   class g0 extends a0 {}   const proto0
 MapTransitionFocus	0	b91fe19fb5460434	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-MapTransitionFocus	1	a9b80c3600e8e900	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+MapTransitionFocus	1	870255cb8212c0fd	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 MapTransitionFocus	2	93d0a65bd8706f51	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-MapTransitionFocus	3	a5a70d42b2156106	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-MapTransitionFocus	4	dc51ae133f113e02	let n = 42; function f0(a0, a1) {   for (let i0 = 0; i0 < f.length; i0
+MapTransitionFocus	3	98b215539d3e7a9b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+MapTransitionFocus	4	81900369e2680cf9	let n = 42; function f0(a0, a1) {   for (let i0 = 0; i0 < 1; i0++) {
 JsonRoundTrip	0	fc737d70aea5ed01	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JsonRoundTrip	1	46741d364819d4c9	let n = 42; let s = "text"; let json0; try {   json0 = JSON.stringify(
 JsonRoundTrip	2	f965a48745b5bfb0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -773,8 +778,8 @@ CpuProfiler	1	e9ce1287989b3cdb	let n = 42; let s = "text"; let a = [1, 2, 3]; le
 CpuProfiler	2	ab8f355c373a7673	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 CpuProfiler	3	ac7df82a5640f60a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 CpuProfiler	4	22d9253253dc84c0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ScopedDebugger	0	66e2523bea17df1e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ScopedDebugger	1	4034bfa7d49c4dcf	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ScopedDebugger	0	9c8a6aec6382a74d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ScopedDebugger	1	814fe13edb94d637	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ScopedDebugger	2	bbb1e090f92724fb	let n = 42; if (typeof d8 === "object" && d8 !== null && (typeof d8.de
 ScopedDebugger	3	597f468466477906	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ScopedDebugger	4	08c4af904882529e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

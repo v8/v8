@@ -2081,6 +2081,548 @@ bool GenResizableBuffer(GenContext& ctx, CodeGen& cg, Statements* out) {
   return true;
 }
 
+// --- OptimizedViewOps -------------------------------------------------------
+
+REDLINE_TUNABLE(kOptimizedViewOpsWarmupIters,
+                "generators.OptimizedViewOps.warmup_iters", 3, 1, 32,
+                "warmup iterations before optimizing the helper function");
+REDLINE_TUNABLE(kOptimizedViewOpsOsrIters,
+                "generators.OptimizedViewOps.osr_iters", 32, 4, 512,
+                "loop iterations when triggering OSR in OptimizedViewOps");
+REDLINE_TUNABLE(kOptimizedViewOpsOsrChance,
+                "generators.OptimizedViewOps.osr_chance", 0.35, 0, 1,
+                "probability to trigger %OptimizeOsr instead of next-call "
+                "optimization");
+REDLINE_TUNABLE(kOptimizedViewOpsBadOffsetChance,
+                "generators.OptimizedViewOps.bad_offset_chance", 0.35, 0, 1,
+                "probability to omit the DataView offset or pass a non-number");
+REDLINE_TUNABLE(kOptimizedViewOpsMaxByteLengthGetterChance,
+                "generators.OptimizedViewOps.max_byte_length_getter_chance",
+                0.4, 0, 1,
+                "probability to pass a maxByteLength getter in buffer options");
+REDLINE_TUNABLE(kOptimizedViewOpsWaitTimeoutMax,
+                "generators.OptimizedViewOps.wait_timeout_max", 3, 0, 20,
+                "largest timeout in milliseconds for Atomics.waitAsync");
+REDLINE_TUNABLE(kOptimizedViewOpsWaitBigIntChance,
+                "generators.OptimizedViewOps.wait_bigint_chance", 0.6, 0, 1,
+                "probability to use BigInt64Array in Atomics.waitAsync");
+REDLINE_TUNABLE(kOptimizedViewOpsLoopPhiChance,
+                "generators.OptimizedViewOps.loop_phi_chance", 0.5, 0, 1,
+                "probability to use a loop-carried builtin callee in "
+                "OptimizedViewOps");
+REDLINE_TUNABLE(kOptimizedViewOpsLoopPhiIters,
+                "generators.OptimizedViewOps.loop_phi_iters", 4, 2, 16,
+                "loop iterations for loop-carried builtin reduction helpers");
+
+// Builds `{maxByteLength: m}` or `{get maxByteLength() { ... return m; }}`.
+Expression* BufferOptions(GenContext& ctx, double max_len) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  if (!r.Chance(kOptimizedViewOpsMaxByteLengthGetterChance())) {
+    return mk::Object(t, {mk::Prop(t, "maxByteLength", mk::Num(t, max_len))});
+  }
+  Statements body;
+  if (r.Coin()) {
+    std::string_view tmp = ctx.builder.FreshName("g");
+    body.push_back(mk::Let(t, tmp, mk::Num(t, max_len)));
+    body.push_back(mk::Return(t, mk::Id(t, tmp)));
+  } else {
+    body.push_back(mk::Return(t, mk::Num(t, max_len)));
+  }
+  Property* getter =
+      mk::Accessor(t, "maxByteLength", mk::Function(t, "", {}, std::move(body)),
+                   /*getter=*/true);
+  return mk::Object(t, {getter});
+}
+
+// Exercises fixed/RAB/GSAB `DataView` accesses and builtin reductions inside
+// optimized functions, RAB/GSAB `Symbol.species` aliasing, `TypedArray`
+// subclass `.from`, and `Atomics.waitAsync` on `BigInt64Array` and
+// `Int32Array`.
+bool GenOptimizedViewOps(GenContext& ctx, CodeGen& cg, Statements* out) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto push_all = [&](const Statements& stmts) {
+    out->insert(out->end(), stmts.begin(), stmts.end());
+  };
+  auto emit_guarded = [&](Expression* expr, JsType type,
+                          std::string_view prefix) -> std::string_view {
+    push_all(cg.DeclareGuarded(expr, type, prefix));
+    return LastDeclared(ctx);
+  };
+  auto emit_try = [&](Expression* expr) {
+    Push(out, mk::Try(t, {cg.Stmt(expr)}, ctx.builder.FreshName("e"), {}));
+  };
+  auto pick_rab_kind = [&]() -> const TypedArrayKind& {
+    const bool has_f16 = ctx.env.Global("Float16Array") != nullptr;
+    static constexpr TypedArrayKind kRabKinds[] = {
+        {"Uint8Array", 1, false},   {"Uint8ClampedArray", 1, false},
+        {"Int32Array", 4, false},   {"Float64Array", 8, false},
+        {"BigInt64Array", 8, true}, {"Float16Array", 2, false},
+    };
+    const size_t limit = has_f16 ? 6 : 5;
+    return kRabKinds[r.Index(limit)];
+  };
+  auto pick_num_kind = [&]() -> const TypedArrayKind& {
+    const bool has_f16 = ctx.env.Global("Float16Array") != nullptr;
+    static constexpr TypedArrayKind kNumKinds[] = {
+        {"Uint8Array", 1, false},   {"Uint8ClampedArray", 1, false},
+        {"Int32Array", 4, false},   {"Float64Array", 8, false},
+        {"Float16Array", 2, false},
+    };
+    const size_t limit = has_f16 ? 5 : 4;
+    return kNumKinds[r.Index(limit)];
+  };
+
+  switch (r.Index(4)) {
+    case 0: {
+      // Fixed, RAB, and GSAB `DataView` inside an optimized, OSR, or
+      // loop-peeled helper function, including missing or non-number offsets.
+      const std::string_view ab =
+          emit_guarded(mk::New(t, mk::Id(t, "ArrayBuffer"), {mk::Num(t, 32)}),
+                       JsType::kArrayBuffer, "ab");
+      const std::string_view rab =
+          emit_guarded(mk::New(t, mk::Id(t, "ArrayBuffer"),
+                               {mk::Num(t, 16), BufferOptions(ctx, 64)}),
+                       JsType::kArrayBuffer, "rab");
+      const std::string_view gsab =
+          emit_guarded(mk::New(t, mk::Id(t, "SharedArrayBuffer"),
+                               {mk::Num(t, 16), BufferOptions(ctx, 64)}),
+                       JsType::kArrayBuffer, "gsab");
+      const std::string_view dv0 =
+          emit_guarded(mk::New(t, mk::Id(t, "DataView"), {mk::Id(t, ab)}),
+                       JsType::kObject, "dv");
+      const std::string_view dv1 = emit_guarded(
+          r.Coin() ? mk::New(t, mk::Id(t, "DataView"), {mk::Id(t, rab)})
+                   : mk::New(t, mk::Id(t, "DataView"),
+                             {mk::Id(t, rab), mk::Num(t, 4), mk::Num(t, 8)}),
+          JsType::kObject, "dv");
+      const std::string_view dv2 = emit_guarded(
+          r.Coin() ? mk::New(t, mk::Id(t, "DataView"), {mk::Id(t, gsab)})
+                   : mk::New(t, mk::Id(t, "DataView"),
+                             {mk::Id(t, gsab), mk::Num(t, 0), mk::Num(t, 16)}),
+          JsType::kObject, "dv");
+
+      const DataViewType& dtype = kDataViewTypes[r.Index(
+          sizeof(kDataViewTypes) / sizeof(kDataViewTypes[0]))];
+      const bool use_loop_phi = r.Chance(kOptimizedViewOpsLoopPhiChance());
+      const bool omit_offset =
+          !use_loop_phi && r.Chance(kOptimizedViewOpsBadOffsetChance());
+      const bool is_set = !omit_offset && r.Coin();
+      const bool use_osr = !use_loop_phi && ctx.natives &&
+                           r.Chance(kOptimizedViewOpsOsrChance());
+      const std::string method =
+          std::string(is_set ? "set" : "get") + dtype.name;
+
+      const std::string_view fn = ctx.builder.FreshName("dvf");
+      const std::string_view p_dv = ctx.builder.FreshName("v");
+      const std::string_view p_off = ctx.builder.FreshName("o");
+      const std::string_view p_val = ctx.builder.FreshName("x");
+
+      Statements f_body;
+      if (use_loop_phi) {
+        // Loop-carried callee exercises optimizer builtin reduction after
+        // loop peeling.
+        const std::string_view cal = ctx.builder.FreshName("cal");
+        const std::string_view acc = ctx.builder.FreshName("acc");
+        const std::string_view idx = ctx.builder.FreshName("i");
+        const int iters = kOptimizedViewOpsLoopPhiIters.AsInt();
+        auto make_dv_proto_method = [&]() {
+          return mk::Member(
+              t, mk::Member(t, mk::Id(t, "DataView"), "prototype"), method);
+        };
+        f_body.push_back(mk::Let(t, cal, make_dv_proto_method()));
+        f_body.push_back(mk::Let(t, acc, mk::Num(t, 0)));
+        std::vector<Expression*> c_args = {mk::Id(t, p_dv), mk::Id(t, p_off)};
+        if (is_set) {
+          c_args.push_back(mk::Id(t, p_val));
+        }
+        c_args.push_back(mk::Bool(t, r.Coin()));
+        Statements loop_body = {
+            cg.Stmt(mk::Assign(
+                t, mk::Id(t, acc),
+                mk::CallMethod(t, mk::Id(t, cal), "call", std::move(c_args)))),
+            mk::If(t,
+                   mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, idx),
+                              mk::Num(t, 1)),
+                   mk::Block(t, {cg.Stmt(mk::Assign(t, mk::Id(t, cal),
+                                                    make_dv_proto_method()))})),
+        };
+        f_body.push_back(mk::CountedLoop(t, idx,
+                                         mk::Num(t, static_cast<double>(iters)),
+                                         mk::Block(t, std::move(loop_body))));
+        f_body.push_back(mk::Return(t, mk::Id(t, acc)));
+      } else {
+        std::vector<Expression*> call_args;
+        if (!omit_offset) {
+          call_args.push_back(mk::Id(t, p_off));
+          if (is_set) {
+            call_args.push_back(mk::Id(t, p_val));
+          }
+          if (r.Coin()) {
+            call_args.push_back(mk::Bool(t, r.Coin()));
+          }
+        }
+        Expression* op_call =
+            mk::CallMethod(t, mk::Id(t, p_dv), method, std::move(call_args));
+        if (use_osr) {
+          const std::string_view acc = ctx.builder.FreshName("acc");
+          const std::string_view idx = ctx.builder.FreshName("i");
+          const int iters = kOptimizedViewOpsOsrIters.AsInt();
+          f_body.push_back(mk::Let(t, acc, mk::Undefined(t)));
+          Statements loop_body = {
+              mk::If(t,
+                     mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, idx),
+                                mk::Num(t, static_cast<double>(iters / 2))),
+                     mk::Block(t, {cg.Stmt(mk::Native(t, "OptimizeOsr", {}))})),
+              cg.Stmt(mk::Assign(t, mk::Id(t, acc), op_call)),
+          };
+          f_body.push_back(
+              mk::CountedLoop(t, idx, mk::Num(t, static_cast<double>(iters)),
+                              mk::Block(t, std::move(loop_body))));
+          f_body.push_back(mk::Return(t, mk::Id(t, acc)));
+        } else {
+          f_body.push_back(mk::Return(t, op_call));
+        }
+      }
+      Push(out,
+           mk::FunctionDecl(t, fn, {p_dv, p_off, p_val}, std::move(f_body)));
+      ctx.Declare(fn, JsType::kFunction);
+
+      auto make_offset = [&](bool allow_bad) -> Expression* {
+        if (allow_bad && r.Chance(kOptimizedViewOpsBadOffsetChance())) {
+          switch (r.Index(3)) {
+            case 0:
+              return mk::Undefined(t);
+            case 1:
+              return mk::Str(t, "0");
+            default:
+              return mk::Object(
+                  t,
+                  {mk::Method(t, "valueOf",
+                              mk::Function(t, "", {},
+                                           {mk::Return(t, mk::Num(t, 0))}))});
+          }
+        }
+        return mk::Num(t, static_cast<double>(r.Pick({0, 1, 4, 8})));
+      };
+      auto make_val = [&]() -> Expression* {
+        if (dtype.bigint) {
+          return r.Coin() ? static_cast<Expression*>(mk::BigInt(t, "1"))
+                          : static_cast<Expression*>(mk::Unary(
+                                t, UnaryOp::kMinus, mk::BigInt(t, "1")));
+        }
+        return cg.Number();
+      };
+      auto call_views = [&](bool allow_bad, bool monomorphic_fixed) {
+        if (monomorphic_fixed) {
+          emit_try(
+              mk::Call(t, mk::Id(t, fn),
+                       {mk::Id(t, dv0), make_offset(allow_bad), make_val()}));
+          return;
+        }
+        for (std::string_view dv : {dv0, dv1, dv2}) {
+          emit_try(
+              mk::Call(t, mk::Id(t, fn),
+                       {mk::Id(t, dv), make_offset(allow_bad), make_val()}));
+        }
+      };
+
+      if (ctx.natives) {
+        Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                     {mk::Id(t, fn)})));
+      }
+      const int warmups = kOptimizedViewOpsWarmupIters.AsInt();
+      for (int i = 0; i < warmups; ++i) {
+        call_views(false, use_loop_phi);
+      }
+      if (ctx.natives && !use_osr) {
+        Push(out, cg.Stmt(mk::Native(t, "OptimizeFunctionOnNextCall",
+                                     {mk::Id(t, fn)})));
+      }
+      call_views(true, use_loop_phi);
+      emit_try(mk::CallMethod(t, mk::Id(t, rab), "resize",
+                              {mk::Num(t, r.Coin() ? 8.0 : 48.0)}));
+      emit_try(mk::CallMethod(t, mk::Id(t, gsab), "grow", {mk::Num(t, 48.0)}));
+      call_views(true, false);
+      break;
+    }
+    case 1: {
+      // Optimized builtin reductions: `String.prototype.match`,
+      // `Array.prototype.indexOf`, `Math.min`, and `Array.isArray`.
+      const bool use_loop_phi = r.Chance(kOptimizedViewOpsLoopPhiChance());
+      const std::string_view fn = ctx.builder.FreshName("brf");
+      const std::string_view ps = ctx.builder.FreshName("s");
+      const std::string_view pp = ctx.builder.FreshName("p");
+      const std::string_view pa = ctx.builder.FreshName("a");
+      const std::string_view px = ctx.builder.FreshName("x");
+      const std::string_view py = ctx.builder.FreshName("y");
+      Statements body;
+      const std::string_view m = ctx.builder.FreshName("m");
+      const std::string_view idx = ctx.builder.FreshName("i");
+      const std::string_view mn = ctx.builder.FreshName("mn");
+      const std::string_view is_a = ctx.builder.FreshName("ia");
+      if (use_loop_phi) {
+        const std::string_view fm = ctx.builder.FreshName("fm");
+        const std::string_view fi = ctx.builder.FreshName("fi");
+        const std::string_view fmn = ctx.builder.FreshName("fmn");
+        const std::string_view fa = ctx.builder.FreshName("fa");
+        const std::string_view li = ctx.builder.FreshName("k");
+        const int iters = kOptimizedViewOpsLoopPhiIters.AsInt();
+        auto str_match = [&]() {
+          return mk::Member(t, mk::Member(t, mk::Id(t, "String"), "prototype"),
+                            "match");
+        };
+        auto arr_index_of = [&]() {
+          return mk::Member(t, mk::Member(t, mk::Id(t, "Array"), "prototype"),
+                            "indexOf");
+        };
+        auto math_min = [&]() {
+          return mk::Member(t, mk::Id(t, "Math"), "min");
+        };
+        auto arr_is_array = [&]() {
+          return mk::Member(t, mk::Id(t, "Array"), "isArray");
+        };
+        body.push_back(mk::Let(t, fm, str_match()));
+        body.push_back(mk::Let(t, fi, arr_index_of()));
+        body.push_back(mk::Let(t, fmn, math_min()));
+        body.push_back(mk::Let(t, fa, arr_is_array()));
+        body.push_back(mk::Let(t, m, mk::Undefined(t)));
+        body.push_back(mk::Let(t, idx, mk::Num(t, 0)));
+        body.push_back(mk::Let(t, mn, mk::Num(t, 0)));
+        body.push_back(mk::Let(t, is_a, mk::Bool(t, false)));
+        Statements loop_body = {
+            cg.Stmt(mk::Assign(t, mk::Id(t, m),
+                               mk::CallMethod(t, mk::Id(t, fm), "call",
+                                              {mk::Id(t, ps), mk::Id(t, pp)}))),
+            cg.Stmt(mk::Assign(
+                t, mk::Id(t, idx),
+                mk::CallMethod(t, mk::Id(t, fi), "call",
+                               {mk::Id(t, pa), mk::Id(t, px), mk::Num(t, 0)}))),
+            cg.Stmt(mk::Assign(
+                t, mk::Id(t, mn),
+                mk::Call(t, mk::Id(t, fmn),
+                         {mk::Id(t, px), mk::Id(t, py), mk::Num(t, 0)}))),
+            cg.Stmt(mk::Assign(t, mk::Id(t, is_a),
+                               mk::Call(t, mk::Id(t, fa), {mk::Id(t, pa)}))),
+            mk::If(
+                t,
+                mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, li),
+                           mk::Num(t, 1)),
+                mk::Block(
+                    t,
+                    {cg.Stmt(mk::Assign(t, mk::Id(t, fm), str_match())),
+                     cg.Stmt(mk::Assign(t, mk::Id(t, fi), arr_index_of())),
+                     cg.Stmt(mk::Assign(t, mk::Id(t, fmn), math_min())),
+                     cg.Stmt(mk::Assign(t, mk::Id(t, fa), arr_is_array()))})),
+        };
+        body.push_back(mk::CountedLoop(t, li,
+                                       mk::Num(t, static_cast<double>(iters)),
+                                       mk::Block(t, std::move(loop_body))));
+      } else {
+        body.push_back(mk::Let(
+            t, m, mk::CallMethod(t, mk::Id(t, ps), "match", {mk::Id(t, pp)})));
+        body.push_back(mk::Let(t, idx,
+                               mk::CallMethod(t, mk::Id(t, pa), "indexOf",
+                                              {mk::Id(t, px), mk::Num(t, 0)})));
+        body.push_back(mk::Let(
+            t, mn,
+            mk::CallMethod(t, mk::Id(t, "Math"), "min",
+                           {mk::Id(t, px), mk::Id(t, py), mk::Num(t, 0)})));
+        body.push_back(mk::Let(
+            t, is_a,
+            mk::CallMethod(t, mk::Id(t, "Array"), "isArray", {mk::Id(t, pa)})));
+      }
+      body.push_back(
+          mk::Return(t, mk::Array(t, {mk::Id(t, m), mk::Id(t, idx),
+                                      mk::Id(t, mn), mk::Id(t, is_a)})));
+      Push(out, mk::FunctionDecl(t, fn, {ps, pp, pa, px, py}, std::move(body)));
+      ctx.Declare(fn, JsType::kFunction);
+
+      auto emit_call = [&](Expression* pat, Expression* arr, Expression* x,
+                           Expression* y) {
+        emit_try(
+            mk::Call(t, mk::Id(t, fn), {mk::Str(t, "ab12ab"), pat, arr, x, y}));
+      };
+      if (ctx.natives) {
+        Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                     {mk::Id(t, fn)})));
+      }
+      const bool use_regexp_pat = r.Coin();
+      const int warmups = kOptimizedViewOpsWarmupIters.AsInt();
+      for (int i = 0; i < warmups; ++i) {
+        Expression* pat =
+            use_regexp_pat ? static_cast<Expression*>(mk::RegExp(t, "ab", "g"))
+                           : static_cast<Expression*>(mk::Str(t, "ab"));
+        emit_call(pat,
+                  mk::Array(t, {mk::Num(t, 1), mk::Num(t, 2), mk::Num(t, 3)}),
+                  mk::Num(t, 2), mk::Num(t, -1.5));
+      }
+      if (ctx.natives) {
+        Push(out, cg.Stmt(mk::Native(t, "OptimizeFunctionOnNextCall",
+                                     {mk::Id(t, fn)})));
+      }
+      emit_call(use_regexp_pat
+                    ? static_cast<Expression*>(mk::RegExp(t, "ab", "g"))
+                    : static_cast<Expression*>(mk::Num(t, 12)),
+                mk::Array(t, {mk::Num(t, 1.5), mk::Num(t, 2.5)}),
+                mk::Num(t, 2.5), mk::Num(t, -0.0));
+      emit_call(
+          mk::Object(
+              t, {mk::Method(t, "toString",
+                             mk::Function(t, "", {},
+                                          {mk::Return(t, mk::Str(t, "ab"))}))}),
+          mk::New(t, mk::Id(t, "Proxy"),
+                  {mk::Array(t, {mk::Num(t, 1)}), mk::Object(t, {})}),
+          mk::Num(t, 1), mk::Id(t, "NaN"));
+      break;
+    }
+    case 2: {
+      // RAB/GSAB `TypedArray` with `Symbol.species` alias and `TypedArray`
+      // subclass `.from` across element kinds.
+      const TypedArrayKind& kind_a = pick_rab_kind();
+      const bool shared = r.Coin();
+      // Allocate 64 bytes so every `TypedArray` kind holds at least 8 elements.
+      const std::string_view buf = emit_guarded(
+          mk::New(t, mk::Id(t, shared ? "SharedArrayBuffer" : "ArrayBuffer"),
+                  {mk::Num(t, 64), BufferOptions(ctx, 128)}),
+          JsType::kArrayBuffer, shared ? "gsab" : "rab");
+      auto elem_lit = [&](bool is_bi, int n) -> Expression* {
+        if (is_bi) {
+          return mk::BigInt(t, std::to_string(n));
+        }
+        return mk::Num(t, static_cast<double>(n));
+      };
+      if (r.Coin()) {
+        // `Symbol.species` returning the same RAB/GSAB `TypedArray`.
+        const std::string_view ta =
+            emit_guarded(mk::New(t, mk::Id(t, kind_a.name), {mk::Id(t, buf)}),
+                         JsType::kTypedArray, "ta");
+        emit_try(mk::Assign(t, mk::Index(t, mk::Id(t, ta), mk::Num(t, 0)),
+                            elem_lit(kind_a.bigint, 1)));
+        emit_try(mk::Assign(t, mk::Index(t, mk::Id(t, ta), mk::Num(t, 1)),
+                            elem_lit(kind_a.bigint, 2)));
+        Expression* ctor_obj = mk::Object(
+            t,
+            {mk::Prop(t, WellKnownSymbol(t, "species"),
+                      mk::Function(t, "", {}, {mk::Return(t, mk::Id(t, ta))}),
+                      /*computed=*/true)});
+        emit_try(mk::Assign(t, mk::Member(t, mk::Id(t, ta), "constructor"),
+                            ctor_obj));
+        if (r.Coin()) {
+          emit_guarded(
+              mk::CallMethod(t, mk::Id(t, ta), "slice", {mk::Num(t, 0)}),
+              JsType::kTypedArray, "sl");
+        } else {
+          std::string_view xp = ctx.builder.FreshName("x");
+          emit_guarded(mk::CallMethod(t, mk::Id(t, ta), "map",
+                                      {mk::ArrowExpr(t, {xp}, mk::Id(t, xp))}),
+                       JsType::kTypedArray, "mp");
+        }
+      } else {
+        // `class Sub extends KindA { constructor() { super(buf); } };
+        // Sub.from(src)` with matching numeric or BigInt source kinds.
+        const std::string_view sub = ctx.builder.FreshName("SubTA");
+        FunctionExpression* ctor_fn = mk::Function(
+            t, "", {},
+            {cg.Stmt(mk::Call(t, t->New<fast::Super>(), {mk::Id(t, buf)}))});
+        MethodDefinition* ctor_m = mk::ClassMethod(t, "constructor", ctor_fn,
+                                                   MethodKind::kConstructor);
+        Push(out, mk::ClassDecl(t, sub, mk::Id(t, kind_a.name), {ctor_m}));
+        ctx.Declare(sub, JsType::kClass, true);
+        std::string_view src_kind_name;
+        if (kind_a.bigint) {
+          src_kind_name = r.Coin() ? "BigUint64Array" : "BigInt64Array";
+        } else {
+          const TypedArrayKind& kind_b = pick_num_kind();
+          src_kind_name = kind_b.name;
+        }
+        Expression* init_arr = mk::Array(
+            t, {elem_lit(kind_a.bigint, 1), elem_lit(kind_a.bigint, 2),
+                elem_lit(kind_a.bigint, 3), elem_lit(kind_a.bigint, 4)});
+        const std::string_view src_ta =
+            emit_guarded(mk::New(t, mk::Id(t, src_kind_name), {init_arr}),
+                         JsType::kTypedArray, "sta");
+        emit_guarded(
+            mk::CallMethod(t, mk::Id(t, sub), "from", {mk::Id(t, src_ta)}),
+            JsType::kTypedArray, "fta");
+        // Also exercise `CopyElementsFromTypedArray` via `.set()` on RAB/GSAB.
+        const std::string_view dst_ta =
+            emit_guarded(mk::New(t, mk::Id(t, kind_a.name), {mk::Id(t, buf)}),
+                         JsType::kTypedArray, "dta");
+        emit_try(mk::CallMethod(t, mk::Id(t, dst_ta), "set",
+                                {mk::Id(t, src_ta), mk::Num(t, 1)}));
+      }
+      break;
+    }
+    default: {
+      // Non-blocking `Atomics.waitAsync` on `BigInt64Array` and `Int32Array`
+      // over fixed or growable `SharedArrayBuffer`.
+      const bool growable = r.Coin();
+      const bool bigint = r.Chance(kOptimizedViewOpsWaitBigIntChance());
+      auto atom_val = [&](const char* bi, double num) -> Expression* {
+        if (bigint) {
+          return mk::BigInt(t, bi);
+        }
+        return mk::Num(t, num);
+      };
+      Expression* sab_expr =
+          growable
+              ? mk::New(t, mk::Id(t, "SharedArrayBuffer"),
+                        {mk::Num(t, 32), BufferOptions(ctx, 64)})
+              : mk::New(t, mk::Id(t, "SharedArrayBuffer"), {mk::Num(t, 32)});
+      const std::string_view sab =
+          emit_guarded(sab_expr, JsType::kArrayBuffer, "sab");
+      const std::string_view ta = emit_guarded(
+          mk::New(t, mk::Id(t, bigint ? "BigInt64Array" : "Int32Array"),
+                  {mk::Id(t, sab)}),
+          JsType::kTypedArray, "ta");
+      const double idx = static_cast<double>(r.Range(0, 2));
+      Expression* expected = r.Coin() ? atom_val("7", 7) : atom_val("8", 8);
+      const int max_tmo = kOptimizedViewOpsWaitTimeoutMax.AsInt();
+      Expression* timeout = nullptr;
+      switch (r.Index(4)) {
+        case 0:
+          timeout = mk::Num(t, 0);
+          break;
+        case 1:
+          timeout = mk::Num(t, static_cast<double>(r.Range(0, max_tmo)));
+          break;
+        case 2:
+          timeout = mk::Num(t, -1);
+          break;
+        default:
+          timeout = mk::Id(t, "NaN");
+          break;
+      }
+      emit_try(
+          mk::CallMethod(t, mk::Id(t, "Atomics"), "store",
+                         {mk::Id(t, ta), mk::Num(t, idx), atom_val("7", 7)}));
+      const std::string_view res = emit_guarded(
+          mk::CallMethod(t, mk::Id(t, "Atomics"), "waitAsync",
+                         {mk::Id(t, ta), mk::Num(t, idx), expected, timeout}),
+          JsType::kObject, "wa");
+      emit_try(mk::CallMethod(t, mk::Id(t, "Atomics"), "notify",
+                              {mk::Id(t, ta), mk::Num(t, idx), mk::Num(t, 1)}));
+      if (growable) {
+        emit_try(mk::CallMethod(t, mk::Id(t, sab), "grow", {mk::Num(t, 48)}));
+        emit_guarded(mk::CallMethod(t, mk::Id(t, "Atomics"), "waitAsync",
+                                    {mk::Id(t, ta), mk::Num(t, 4),
+                                     atom_val("0", 0), mk::Num(t, 0)}),
+                     JsType::kObject, "wa");
+      }
+      // Attach a rejection handler when `waitAsync` returns a pending promise.
+      emit_try(mk::CallMethod(
+          t,
+          mk::CallMethod(t, mk::Id(t, "Promise"), "resolve",
+                         {mk::Member(t, mk::Id(t, res), "value")}),
+          "catch", {mk::Arrow(t, {}, {})}));
+      break;
+    }
+  }
+  return true;
+}
+
 // --- using, for-of with using, DisposableStack ------------------------------
 
 REDLINE_TUNABLE(kUsingReuseChance, "generators.UsingDecl.reuse_chance", 0.5, 0,
@@ -2631,6 +3173,10 @@ void AddValueGenerators(const AddGeneratorFn& add) {
       "long one-byte and two-byte string search, trim, replaceAll, "
       "fromCharCode sweeps, streaming Base64, and two-byte RegExp patterns",
       1, kNoRequirement, GenStringCodecSearch);
+  add("OptimizedViewOps",
+      "optimized DataView and builtin reductions, RAB/GSAB species aliasing "
+      "and subclass from, and Atomics.waitAsync",
+      1, kNoRequirement, GenOptimizedViewOps);
   add("TurboshaftConstantDecl",
       "let v = %TurboshaftInt32Constant(i) / %TurboshaftFloat64Constant(n)", 1,
       kNoRequirement, GenTurboshaftConstantDecl);
