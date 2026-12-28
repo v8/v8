@@ -1,0 +1,47 @@
+Tests side-effect-free Intl supportedValuesOf, range, and DurationFormat builtins.
+
+Running test: testIntlSupportedValuesOf
+Intl.supportedValuesOf("unit").includes("meter"): true
+Intl.supportedValuesOf("calendar").includes("iso8601"): true
+Intl.supportedValuesOf("collation").length > 0: true
+Intl.supportedValuesOf("currency").includes("USD"): true
+Intl.supportedValuesOf("numberingSystem").includes("latn"): true
+Intl.supportedValuesOf("timeZone").length > 0: true
+Intl.supportedValuesOf("unknown"): THREW RangeError
+Intl.supportedValuesOf(badKey): THREW EvalError
+(1234n).toLocaleString({get 0() { sideEffect++; return "en"; }}): THREW EvalError
+
+Running test: testNumberFormatAndPluralRulesRange
+nf.formatRange(1, 3): "1–3"
+nf.formatRange(2, 2): "~2"
+nf.formatRange(1n, 3n): "1–3"
+nf.formatRange(undefined, 3): THREW TypeError
+nf.formatRange(NaN, 3): THREW RangeError
+nf.formatRange(badNum, 3): THREW EvalError
+Intl.NumberFormat.prototype.formatRange.call({}, 1, 3): THREW TypeError
+nf.formatRangeToParts(1, 3).length > 0: true
+nf.formatRangeToParts(1, undefined): THREW TypeError
+typeof pr.selectRange(1, 5) === "string": true
+pr.selectRange(undefined, 5): THREW TypeError
+pr.selectRange(NaN, 5): THREW RangeError
+pr.selectRange(badNum, 5): THREW EvalError
+Intl.PluralRules.prototype.selectRange.call({}, 1, 5): THREW TypeError
+
+Running test: testDurationFormat
+Intl.DurationFormat.supportedLocalesOf(["en-US"]): ["en-US"]
+new Intl.DurationFormat("en-US"): ok
+df.format({hours: 1, minutes: 30}): "1 hr, 30 min"
+df.format({hours: -1, minutes: -30}): "-1 hr, 30 min"
+dfDigital.format({hours: 1, minutes: 2, seconds: 3, milliseconds: 450}): "1:02:03.45"
+dfLong.format({days: 2, seconds: 0}): "2 days"
+dfNarrow.format({minutes: 5}): "5m"
+df.format({hours: 1, minutes: -1}): THREW RangeError
+df.formatToParts({hours: 1, seconds: 2}).length > 0: true
+dfDigital.formatToParts({hours: 1, minutes: 2, seconds: 3}).length > 0: true
+df.resolvedOptions().style: "short"
+dfDigital.resolvedOptions().fractionalDigits: 2
+Intl.DurationFormat.prototype.format.call({}, {hours: 1}): THREW TypeError
+Intl.DurationFormat.prototype.resolvedOptions.call({}): THREW TypeError
+new Intl.DurationFormat("en-US", badOpts): THREW EvalError
+df.format(badDuration): THREW EvalError
+sideEffect: 0

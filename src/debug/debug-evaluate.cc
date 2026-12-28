@@ -1081,6 +1081,7 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
 #ifdef V8_INTL_SUPPORT
     // Intl builtins.
     case Builtin::kIntlGetCanonicalLocales:
+    case Builtin::kIntlSupportedValuesOf:
     // Intl.Collator builtins.
     case Builtin::kCollatorConstructor:
     case Builtin::kCollatorInternalCompare:
@@ -1101,6 +1102,12 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kDisplayNamesPrototypeOf:
     case Builtin::kDisplayNamesPrototypeResolvedOptions:
     case Builtin::kDisplayNamesSupportedLocalesOf:
+    // Intl.DurationFormat builtins.
+    case Builtin::kDurationFormatConstructor:
+    case Builtin::kDurationFormatPrototypeFormat:
+    case Builtin::kDurationFormatPrototypeFormatToParts:
+    case Builtin::kDurationFormatPrototypeResolvedOptions:
+    case Builtin::kDurationFormatSupportedLocalesOf:
     // Intl.ListFormat builtins.
     case Builtin::kListFormatConstructor:
     case Builtin::kListFormatPrototypeFormat:
@@ -1135,6 +1142,8 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kNumberFormatConstructor:
     case Builtin::kNumberFormatInternalFormatNumber:
     case Builtin::kNumberFormatPrototypeFormatNumber:
+    case Builtin::kNumberFormatPrototypeFormatRange:
+    case Builtin::kNumberFormatPrototypeFormatRangeToParts:
     case Builtin::kNumberFormatPrototypeFormatToParts:
     case Builtin::kNumberFormatPrototypeResolvedOptions:
     case Builtin::kNumberFormatSupportedLocalesOf:
@@ -1142,6 +1151,7 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kPluralRulesConstructor:
     case Builtin::kPluralRulesPrototypeResolvedOptions:
     case Builtin::kPluralRulesPrototypeSelect:
+    case Builtin::kPluralRulesPrototypeSelectRange:
     case Builtin::kPluralRulesSupportedLocalesOf:
     // Intl.RelativeTimeFormat builtins.
     case Builtin::kRelativeTimeFormatConstructor:
