@@ -1,0 +1,9 @@
+Tests kRequiresRuntimeChecks Intl.Segmenter iterator builtin.
+
+Running test: testSegmentIterator
+segments[Symbol.iterator]().next().value.segment: "hi"
+segments[Symbol.iterator]().map(function(s) { return s.segment; }).toArray(): ["hi"," ","there"]
+graphemeSegs[Symbol.iterator]().map(function(s) { return s.segment; }).toArray(): ["a","α"]
+(function() { var it = seg.segment("x")[Symbol.iterator](); it.next(); return it.next(); })(): {"done":true}
+segIterProto.next.call({}): THREW TypeError
+existingSegIter.next(): THREW EvalError

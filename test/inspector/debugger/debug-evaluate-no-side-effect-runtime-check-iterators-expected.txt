@@ -1,0 +1,26 @@
+Tests kRequiresRuntimeChecks iterator next builtins.
+
+Running test: testStringIterator
+"abc"[Symbol.iterator]().next(): {"value":"a","done":false}
+[..."a😀b"]: ["a","😀","b"]
+existingStrIter.next(): THREW EvalError
+
+Running test: testIteratorHelper
+arr.values().map(function(x) { return x * 2; }).filter(function(x) { return x > 2; }).toArray(): [4,6,8]
+arr.values().drop(1).take(2).toArray(): [2,3]
+arr.values().flatMap(function(x) { return [x, -x]; }).take(4).toArray(): [1,-1,2,-2]
+existingHelper.next(): THREW EvalError
+existingHelper.return(): THREW EvalError
+existingArrIter.map(function(x) { return x; }).next(): THREW EvalError
+Iterator.from(badNextIter).map(function(x) { return x; }).next(): THREW EvalError
+Iterator.from(badReturnIter).take(0).next(): THREW EvalError
+arr.values().map(function(x) { sideEffect++; return x; }).toArray(): THREW EvalError
+
+Running test: testWrapForValidIterator
+Iterator.from({next: function() { return {value: 7, done: false}; }}).next(): {"value":7,"done":false}
+existingWrapped.next(): THREW EvalError
+existingWrapped.return(): THREW EvalError
+Iterator.from(badNextIter).next(): THREW EvalError
+Iterator.from(badReturnIter).return(): THREW EvalError
+Iterator.from({next: function() { return {done: true}; }, return: function() { return {value: 9, done: true}; }}).return(): {"value":9,"done":true}
+sideEffect: 0

@@ -350,6 +350,7 @@
 ['not i18n', {
   'debugger/debug-evaluate-no-side-effect-intl': [SKIP],
   'debugger/debug-evaluate-no-side-effect-intl-segmenter': [SKIP],
+  'debugger/debug-evaluate-no-side-effect-runtime-check-intl': [SKIP],
   'runtime/evaluate-side-effect-intl-bound': [SKIP],
   'runtime/evaluate-without-side-effects-i18n': [SKIP],
 }],  # not i18n

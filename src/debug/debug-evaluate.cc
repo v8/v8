@@ -1194,6 +1194,17 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kMapPrototypeSet:
     // WeakMap builtins.
     case Builtin::kWeakMapPrototypeSet:
+    // String builtins.
+    case Builtin::kStringIteratorPrototypeNext:
+    // Iterator builtins.
+    case Builtin::kIteratorHelperPrototypeNext:
+    case Builtin::kIteratorHelperPrototypeReturn:
+    case Builtin::kWrapForValidIteratorPrototypeNext:
+    case Builtin::kWrapForValidIteratorPrototypeReturn:
+#ifdef V8_INTL_SUPPORT
+    // Intl.Segmenter builtins.
+    case Builtin::kSegmentIteratorPrototypeNext:
+#endif  // V8_INTL_SUPPORT
     // Date builtins.
     case Builtin::kDatePrototypeSetDate:
     case Builtin::kDatePrototypeSetFullYear:
