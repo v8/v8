@@ -1,0 +1,49 @@
+Tests side-effect-free TypedArray Symbol.toStringTag and base64/hex builtins.
+
+Running test: testTypedArrayToStringTag
+u8[Symbol.toStringTag]: "Uint8Array"
+f16[Symbol.toStringTag]: "Float16Array"
+rabU8[Symbol.toStringTag]: "Uint8Array"
+toStringTagGetter.call({}): undefined
+toStringTagGetter.call(null): undefined
+
+Running test: testToBase64AndFromBase64
+u8.toBase64(): "SGkh"
+u8Pad.toBase64({omitPadding: true}): "+/8"
+u8Pad.toBase64({alphabet: "base64url"}): "-_8="
+u8Pad.toBase64({alphabet: "base64url", omitPadding: true}): "-_8"
+emptyU8.toBase64(): ""
+u8.toBase64({alphabet: "invalid"}): THREW TypeError
+detachedU8.toBase64(): THREW TypeError
+Uint8Array.prototype.toBase64.call(i32): THREW TypeError
+Uint8Array.fromBase64("SGkh").join(","): "72,105,33"
+Uint8Array.fromBase64("-_8", {alphabet: "base64url"}).join(","): "251,255"
+Uint8Array.fromBase64(twoByteB64).join(","): "72,105,33"
+Uint8Array.fromBase64("!!!"): THREW SyntaxError
+Uint8Array.fromBase64(123): THREW TypeError
+Uint8Array.fromBase64("SGkh", {lastChunkHandling: "strict"}).join(","): "72,105,33"
+u8.toBase64(badAlphabet): THREW EvalError
+u8.toBase64(badOmitPadding): THREW EvalError
+u8.toBase64(proxyOpts): THREW EvalError
+Uint8Array.fromBase64("SGkh", badAlphabet): THREW EvalError
+Uint8Array.fromBase64("SGkh", badLastChunk): THREW EvalError
+Uint8Array.fromBase64("SGkh", proxyOpts): THREW EvalError
+Uint8Array.fromBase64.call(badThis, "SGkh").join(","): "72,105,33"
+
+Running test: testToHexAndFromHex
+u8.toHex(): "486921"
+emptyU8.toHex(): ""
+detachedU8.toHex(): THREW TypeError
+Uint8Array.prototype.toHex.call(i32): THREW TypeError
+Uint8Array.fromHex("486921").join(","): "72,105,33"
+Uint8Array.fromHex(twoByteHex).join(","): "72,105"
+Uint8Array.fromHex("xyz"): THREW SyntaxError
+Uint8Array.fromHex("123"): THREW SyntaxError
+Uint8Array.fromHex(123): THREW TypeError
+
+Running test: testMutatorsStillDisallowed
+u8.setFromBase64("SGkh"): THREW EvalError
+u8.setFromHex("4869"): THREW EvalError
+new Uint8Array(ab).fill(1): THREW EvalError
+new Uint8Array(ab).setFromHex("4869"): THREW EvalError
+sideEffect: 0

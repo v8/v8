@@ -701,7 +701,12 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kTypedArrayPrototypeForEach:
     case Builtin::kTypedArrayPrototypeToReversed:
     case Builtin::kTypedArrayPrototypeToSorted:
+    case Builtin::kTypedArrayPrototypeToStringTag:
     case Builtin::kTypedArrayPrototypeWith:
+    case Builtin::kUint8ArrayFromBase64:
+    case Builtin::kUint8ArrayFromHex:
+    case Builtin::kUint8ArrayPrototypeToBase64:
+    case Builtin::kUint8ArrayPrototypeToHex:
     // ArrayBuffer builtins.
     case Builtin::kArrayBufferConstructor:
     case Builtin::kArrayBufferPrototypeGetByteLength:
