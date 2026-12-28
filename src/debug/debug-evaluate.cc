@@ -988,6 +988,12 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kCallSitePrototypeGetScriptNameOrSourceURL:
     case Builtin::kCallSitePrototypeGetThis:
     case Builtin::kCallSitePrototypeGetTypeName:
+    case Builtin::kCallSitePrototypeIsAsync:
+    case Builtin::kCallSitePrototypeIsConstructor:
+    case Builtin::kCallSitePrototypeIsEval:
+    case Builtin::kCallSitePrototypeIsNative:
+    case Builtin::kCallSitePrototypeIsPromiseAll:
+    case Builtin::kCallSitePrototypeIsToplevel:
     case Builtin::kCallSitePrototypeToString:
     // Iterator builtins.
     case Builtin::kIteratorPrototypeGetConstructor:

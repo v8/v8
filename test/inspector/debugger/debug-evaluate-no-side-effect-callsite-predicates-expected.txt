@@ -1,0 +1,24 @@
+Tests side-effect-free CallSite predicate builtins.
+
+Running test: setup
+
+Running test: testCallSitePredicates
+asyncSite.isAsync(): true
+topLevelSite.isAsync(): false
+ctorSite.isConstructor(): true
+topLevelSite.isConstructor(): false
+evalSite.isEval(): true
+topLevelSite.isEval(): false
+topLevelSite.isNative(): false
+(function() { if (promiseAllSite) return promiseAllSite.isPromiseAll(); return false; })(): true
+topLevelSite.isPromiseAll(): false
+topLevelSite.isToplevel(): true
+methodSite.isToplevel(): false
+
+Running test: testNonCallSiteReceivers
+csProto.isAsync.call({}): THREW TypeError
+csProto.isConstructor.call({}): THREW TypeError
+csProto.isEval.call({}): THREW TypeError
+csProto.isNative.call({}): THREW TypeError
+csProto.isPromiseAll.call({}): THREW TypeError
+csProto.isToplevel.call(null): THREW TypeError
