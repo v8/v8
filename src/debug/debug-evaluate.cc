@@ -969,6 +969,15 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     // Error builtins.
     case Builtin::kErrorConstructor:
     // RegExp builtins.
+    case Builtin::kRegExpCapture1Getter:
+    case Builtin::kRegExpCapture2Getter:
+    case Builtin::kRegExpCapture3Getter:
+    case Builtin::kRegExpCapture4Getter:
+    case Builtin::kRegExpCapture5Getter:
+    case Builtin::kRegExpCapture6Getter:
+    case Builtin::kRegExpCapture7Getter:
+    case Builtin::kRegExpCapture8Getter:
+    case Builtin::kRegExpCapture9Getter:
     case Builtin::kRegExpConstructor:
     case Builtin::kRegExpPrototypeDotAllGetter:
     case Builtin::kRegExpPrototypeFlagsGetter:

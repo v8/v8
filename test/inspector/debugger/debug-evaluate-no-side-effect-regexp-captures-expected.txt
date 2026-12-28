@@ -1,0 +1,6 @@
+Tests side-effect-free RegExp.$1 through RegExp.$9 getters.
+
+Running test: testRegExpCaptureGetters
+[RegExp.$1, RegExp.$2, RegExp.$3, RegExp.$4, RegExp.$5, RegExp.$6, RegExp.$7, RegExp.$8, RegExp.$9]: ["a","b","c","d","e","f","g","h","i"]
+[RegExp.$1, RegExp.$2, RegExp.$9]: ["only","",""]
+RegExp.$1 = "z": THREW EvalError
