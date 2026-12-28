@@ -953,9 +953,11 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
     Branch(dest, eq, a, Operand(kScratchReg));
   }
 
-  void JumpIfLessThan(Register a, int32_t b, Label* dest) {
+  void JumpIfLessThanOrJumpIfEqual(Register a, int32_t b, Label* if_less,
+                                   Label* if_equal) {
     li(kScratchReg, Operand(b));
-    Branch(dest, lt, a, Operand(kScratchReg));
+    Branch(if_less, lt, a, Operand(kScratchReg));
+    JumpIfEqual(a, b, if_equal);
   }
 
   // Push a standard frame, consisting of ra, fp, context and JS function.

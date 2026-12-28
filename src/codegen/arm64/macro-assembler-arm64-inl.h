@@ -1327,8 +1327,18 @@ void MacroAssembler::JumpIfEqual(Register x, int32_t y, Label* dest) {
   CompareAndBranch(x, y, eq, dest);
 }
 
-void MacroAssembler::JumpIfLessThan(Register x, int32_t y, Label* dest) {
-  CompareAndBranch(x, y, lt, dest);
+void MacroAssembler::JumpIfLessThanOrJumpIfEqual(Register x, int32_t y,
+                                                 Label* if_less,
+                                                 Label* if_equal) {
+  if (y == 0) {
+    // tbnz + cbz takes 2 instructions instead of 3 and avoids flags.
+    CompareAndBranch(x, 0, lt, if_less);
+    CompareAndBranch(x, 0, eq, if_equal);
+    return;
+  }
+  Cmp(x, y);
+  B(lt, if_less);
+  B(eq, if_equal);
 }
 
 void MacroAssembler::JumpIfUnsignedLessThan(Register x, int32_t y,

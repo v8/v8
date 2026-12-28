@@ -1467,7 +1467,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       AssembleArchJump(i.InputRpo(0));
       break;
     case kArchBinarySearchSwitch:
-      AssembleArchBinarySearchSwitch(instr);
+      AssembleArchBinarySearchSwitch(i.InputRegister(0), instr);
       break;
     case kArchTableSwitch:
       AssembleArchTableSwitch(instr);
@@ -3496,17 +3496,6 @@ void CodeGenerator::AssembleArchConditionalTrap(Instruction* instr,
 void CodeGenerator::AssembleArchConditionalBranch(Instruction* instr,
                                                   BranchInfo* branch) {
   UNREACHABLE();
-}
-
-void CodeGenerator::AssembleArchBinarySearchSwitch(Instruction* instr) {
-  S390OperandConverter i(this, instr);
-  Register input = i.InputRegister(0);
-  std::vector<std::pair<int32_t, Label*>> cases;
-  for (size_t index = 2; index < instr->InputCount(); index += 2) {
-    cases.push_back({i.InputInt32(index + 0), GetLabel(i.InputRpo(index + 1))});
-  }
-  AssembleArchBinarySearchSwitchRange(input, i.InputRpo(1), cases.data(),
-                                      cases.data() + cases.size());
 }
 
 void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {

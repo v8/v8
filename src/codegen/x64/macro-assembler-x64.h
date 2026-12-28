@@ -471,9 +471,14 @@ class V8_EXPORT_PRIVATE MacroAssembler
     JumpIf(equal, a, b, dest);
   }
 
-  void JumpIfLessThan(V8_REG_IN Register a, int32_t b,
-                      V8_ASM_BRANCH Label* dest) {
-    JumpIf(less, a, b, dest);
+  // Jumps to `if_less` if a < b and to `if_equal` if a == b, using a single
+  // comparison.
+  void JumpIfLessThanOrJumpIfEqual(V8_REG_IN Register a, int32_t b,
+                                   V8_ASM_BRANCH Label* if_less,
+                                   V8_ASM_BRANCH Label* if_equal) {
+    Cmp(a, b);
+    j(less, if_less);
+    j(equal, if_equal);
   }
 
   void JumpIfUnsignedLessThan(V8_REG_IN Register a, int32_t b,

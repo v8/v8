@@ -4729,9 +4729,12 @@ void MacroAssembler::JumpIfEqual(Register x, int32_t y, Label* dest) {
   beq(dest);
 }
 
-void MacroAssembler::JumpIfLessThan(Register x, int32_t y, Label* dest) {
+void MacroAssembler::JumpIfLessThanOrJumpIfEqual(Register x, int32_t y,
+                                                 Label* if_less,
+                                                 Label* if_equal) {
   CmpS32(x, Operand(y));
-  blt(dest);
+  blt(if_less);
+  beq(if_equal);
 }
 
 void MacroAssembler::JumpIfUnsignedLessThan(Register x, int32_t y,

@@ -1580,6 +1580,32 @@ TEST_F(RunMachOpsTest, RunSwitch4) {
   }
 }
 
+TEST_F(RunMachOpsTest, RunBinarySearchSwitch) {
+  RawMachineAssemblerTester<int32_t> m(i_isolate(), zone(),
+                                       MachineType::Int32());
+  // Splits at 70000 (large imm, skipping it in right leaf [5, 8)), then at 0
+  // (arm64 tbnz+cbz with stale Z=0 from 70000); final leaf [0, 2) falls
+  // through to `def` (last Switch successor).
+  const int32_t values[] = {kMinInt, -70000, 0,     10,
+                            70000,   70010,  70020, kMaxInt};
+  constexpr int kNumCases = static_cast<int>(arraysize(values));
+  RawMachineLabel def, labels[kNumCases];
+  RawMachineLabel* label_ptrs[kNumCases];
+  for (int i = 0; i < kNumCases; ++i) label_ptrs[i] = &labels[i];
+  m.Switch(m.Parameter(0), &def, values, label_ptrs, kNumCases);
+  m.Bind(&def);
+  m.Return(m.Int32Constant(-1));
+  for (int i = 0; i < kNumCases; ++i) {
+    m.Bind(&labels[i]);
+    m.Return(m.Int32Constant(i));
+  }
+  for (int i = 0; i < kNumCases; ++i) {
+    CHECK_EQ(i, m.Call(values[i]));
+    if (values[i] != kMinInt) CHECK_EQ(-1, m.Call(values[i] - 1));
+    if (values[i] != kMaxInt) CHECK_EQ(-1, m.Call(values[i] + 1));
+  }
+}
+
 TEST_F(RunMachOpsTest, RunInt32AddP) {
   RawMachineAssemblerTester<int32_t> m(i_isolate(), zone());
   Int32BinopTester bt(&m);

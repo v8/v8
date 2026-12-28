@@ -2473,9 +2473,12 @@ void MacroAssembler::JumpIfEqual(Register x, int32_t y, Label* dest) {
   b(eq, dest);
 }
 
-void MacroAssembler::JumpIfLessThan(Register x, int32_t y, Label* dest) {
+void MacroAssembler::JumpIfLessThanOrJumpIfEqual(Register x, int32_t y,
+                                                 Label* if_less,
+                                                 Label* if_equal) {
   cmp(x, Operand(y));
-  b(lt, dest);
+  b(lt, if_less);
+  b(eq, if_equal);
 }
 
 void MacroAssembler::JumpIfNotSmi(Register value, Label* not_smi_label) {

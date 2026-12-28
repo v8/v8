@@ -239,9 +239,11 @@ class V8_EXPORT_PRIVATE MacroAssembler
     j(equal, dest);
   }
 
-  void JumpIfLessThan(Register a, int32_t b, Label* dest) {
+  void JumpIfLessThanOrJumpIfEqual(Register a, int32_t b, Label* if_less,
+                                   Label* if_equal) {
     cmp(a, Immediate(b));
-    j(less, dest);
+    j(less, if_less);
+    j(equal, if_equal);
   }
 
   void SmiUntag(Register reg) { sar(reg, kSmiTagSize); }

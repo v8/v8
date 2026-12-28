@@ -1005,8 +1005,10 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
     Branch(dest, eq, x, Operand(y));
   }
 
-  inline void JumpIfLessThan(Register x, int32_t y, Label* dest) {
-    Branch(dest, lt, x, Operand(y));
+  inline void JumpIfLessThanOrJumpIfEqual(Register x, int32_t y, Label* if_less,
+                                          Label* if_equal) {
+    Branch(if_less, lt, x, Operand(y));
+    Branch(if_equal, eq, x, Operand(y));
   }
 
   inline void JumpIfUnsignedLessThan(Register x, int32_t y, Label* dest) {

@@ -148,9 +148,9 @@ TEST_F(MacroAssemblerTest, JumpIfEqualAndLessThan) {
                       buffer->CreateView());
   __ set_root_array_available(false);
 
-  // r2: input value, r3: mode (0 = JumpIfEqual, 1 = JumpIfLessThan,
-  // 2 = JumpIfUnsignedLessThan)
-  Label is_equal, is_less, is_unsigned_less, done;
+  // r2: input value, r3: mode (0 = JumpIfEqual,
+  // 1 = JumpIfLessThanOrJumpIfEqual, 2 = JumpIfUnsignedLessThan)
+  Label is_equal, is_less, is_less_equal, is_unsigned_less, done;
   Label test_less, test_unsigned_less;
 
   __ CmpS32(r3, Operand(0));
@@ -165,11 +165,14 @@ TEST_F(MacroAssemblerTest, JumpIfEqualAndLessThan) {
   __ bind(&test_less);
   __ CmpS32(r3, Operand(1));
   __ bne(&test_unsigned_less);
-  __ JumpIfLessThan(r2, 0, &is_less);
+  __ JumpIfLessThanOrJumpIfEqual(r2, 0, &is_less, &is_less_equal);
   __ lgfi(r2, Operand(0));
   __ b(&done);
   __ bind(&is_less);
   __ lgfi(r2, Operand(1));
+  __ b(&done);
+  __ bind(&is_less_equal);
+  __ lgfi(r2, Operand(2));
   __ b(&done);
 
   __ bind(&test_unsigned_less);
@@ -199,10 +202,11 @@ TEST_F(MacroAssemblerTest, JumpIfEqualAndLessThan) {
   CHECK_EQ(0, f.Call(-42, 0));
   CHECK_EQ(1, f.Call(kUpperBits + 42, 0));
 
-  // JumpIfLessThan (mode 1)
+  // JumpIfLessThanOrJumpIfEqual (mode 1)
   CHECK_EQ(1, f.Call(-1, 1));
   CHECK_EQ(1, f.Call(-100, 1));
-  CHECK_EQ(0, f.Call(0, 1));
+  CHECK_EQ(2, f.Call(0, 1));
+  CHECK_EQ(2, f.Call(kUpperBits, 1));
   CHECK_EQ(0, f.Call(1, 1));
   CHECK_EQ(0, f.Call(kUpperBits + 1, 1));
   CHECK_EQ(1, f.Call(kUpperBits | 0xFFFFFFFF, 1));

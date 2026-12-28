@@ -996,9 +996,15 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kArchJmp:
       AssembleArchJump(i.InputRpo(0));
       break;
-    case kArchBinarySearchSwitch:
-      AssembleArchBinarySearchSwitch(instr);
+    case kArchBinarySearchSwitch: {
+      UseScratchRegisterScope temps(masm());
+      Register scratch = temps.Acquire();
+      // The input register may contains dirty data in upper 32 bits, explicitly
+      // sign-extend it here.
+      __ slli_w(scratch, i.InputRegister(0), 0);
+      AssembleArchBinarySearchSwitch(scratch, instr);
       break;
+    }
     case kArchTableSwitch:
       AssembleArchTableSwitch(instr);
       break;
@@ -4836,23 +4842,6 @@ void CodeGenerator::AssembleArchConditionalTrap(Instruction* instr,
   UNREACHABLE();
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
-
-void CodeGenerator::AssembleArchBinarySearchSwitch(Instruction* instr) {
-  Loong64OperandConverter i(this, instr);
-  Register input = i.InputRegister(0);
-  std::vector<std::pair<int32_t, Label*>> cases;
-  for (size_t index = 2; index < instr->InputCount(); index += 2) {
-    cases.push_back({i.InputInt32(index + 0), GetLabel(i.InputRpo(index + 1))});
-  }
-
-  UseScratchRegisterScope temps(masm());
-  Register scratch = temps.Acquire();
-  // The input register may contains dirty data in upper 32 bits, explicitly
-  // sign-extend it here.
-  __ slli_w(scratch, input, 0);
-  AssembleArchBinarySearchSwitchRange(scratch, i.InputRpo(1), cases.data(),
-                                      cases.data() + cases.size());
-}
 
 void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
   Loong64OperandConverter i(this, instr);

@@ -501,7 +501,6 @@ void CodeGenerator::AssembleCode() {
   result_ = kSuccess;
 }
 
-#if !defined(V8_TARGET_ARCH_X64) && !defined(V8_TARGET_ARCH_RISCV64)
 void CodeGenerator::AssembleArchBinarySearchSwitchRange(
     Register input, RpoNumber def_block, std::pair<int32_t, Label*>* begin,
     std::pair<int32_t, Label*>* end) {
@@ -510,17 +509,30 @@ void CodeGenerator::AssembleArchBinarySearchSwitchRange(
       masm()->JumpIfEqual(input, begin->first, begin->second);
       ++begin;
     }
-    AssembleArchJumpRegardlessOfAssemblyOrder(def_block);
     return;
   }
   auto middle = begin + (end - begin) / 2;
   Label less_label;
-  masm()->JumpIfLessThan(input, middle->first, &less_label);
-  AssembleArchBinarySearchSwitchRange(input, def_block, middle, end);
+  masm()->JumpIfLessThanOrJumpIfEqual(input, middle->first, &less_label,
+                                      middle->second);
+  AssembleArchBinarySearchSwitchRange(input, def_block, middle + 1, end);
+  AssembleArchJumpRegardlessOfAssemblyOrder(def_block);
   masm()->bind(&less_label);
   AssembleArchBinarySearchSwitchRange(input, def_block, begin, middle);
 }
-#endif  // V8_TARGET_ARCH_X64/V8_TARGET_ARCH_RISCV64
+
+void CodeGenerator::AssembleArchBinarySearchSwitch(Register input,
+                                                   Instruction* instr) {
+  InstructionOperandConverter i(this, instr);
+  base::SmallVector<std::pair<int32_t, Label*>, 16> cases;
+  for (size_t index = 2; index < instr->InputCount(); index += 2) {
+    cases.push_back({i.InputInt32(index + 0), GetLabel(i.InputRpo(index + 1))});
+  }
+  RpoNumber def_block = i.InputRpo(1);
+  AssembleArchBinarySearchSwitchRange(input, def_block, cases.data(),
+                                      cases.data() + cases.size());
+  AssembleArchJump(def_block);
+}
 
 void CodeGenerator::AssembleArchJump(RpoNumber target) {
   if (!IsNextInAssemblyOrder(target)) {

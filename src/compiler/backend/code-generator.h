@@ -255,16 +255,11 @@ class V8_EXPORT_PRIVATE CodeGenerator final : public GapResolver::Assembler {
                                    Register return_pc_reg);
 #endif  // V8_TARGET_ARCH_X64
 #endif  // V8_ENABLE_WEBASSEMBLY
-#if V8_TARGET_ARCH_X64
-  void AssembleArchBinarySearchSwitchRange(
-      Register input, RpoNumber def_block, std::pair<int32_t, Label*>* begin,
-      std::pair<int32_t, Label*>* end, std::optional<int32_t>& last_cmp_value);
-#else
+  // Emits checks for [begin, end), falling through when no case matches.
   void AssembleArchBinarySearchSwitchRange(Register input, RpoNumber def_block,
                                            std::pair<int32_t, Label*>* begin,
                                            std::pair<int32_t, Label*>* end);
-#endif  // V8_TARGET_ARCH_X64
-  void AssembleArchBinarySearchSwitch(Instruction* instr);
+  void AssembleArchBinarySearchSwitch(Register input, Instruction* instr);
   void AssembleArchTableSwitch(Instruction* instr);
 
   // Generates code to check whether the {kJavaScriptCallCodeStartRegister}

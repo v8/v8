@@ -1088,7 +1088,9 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   inline void JumpIf(Condition cond, Register x, int32_t y,
                      V8_ASM_BRANCH Label* dest);
   inline void JumpIfEqual(Register x, int32_t y, V8_ASM_BRANCH Label* dest);
-  inline void JumpIfLessThan(Register x, int32_t y, V8_ASM_BRANCH Label* dest);
+  inline void JumpIfLessThanOrJumpIfEqual(Register x, int32_t y,
+                                          V8_ASM_BRANCH Label* if_less,
+                                          V8_ASM_BRANCH Label* if_equal);
   inline void JumpIfUnsignedLessThan(Register x, int32_t y,
                                      V8_ASM_BRANCH Label* dest);
 

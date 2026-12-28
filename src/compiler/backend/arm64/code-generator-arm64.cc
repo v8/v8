@@ -1214,7 +1214,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       AssembleArchTableSwitch(instr);
       break;
     case kArchBinarySearchSwitch:
-      AssembleArchBinarySearchSwitch(instr);
+      AssembleArchBinarySearchSwitch(i.InputRegister32(0), instr);
       break;
     case kArchAbortCSADcheck:
       DCHECK_EQ(i.InputRegister(0), x1);
@@ -4314,17 +4314,6 @@ void CodeGenerator::AssembleArchSelect(Instruction* instr,
             i.InputOrZeroRegister64(true_value_index),
             i.InputOrZeroRegister64(false_value_index), cc);
   }
-}
-
-void CodeGenerator::AssembleArchBinarySearchSwitch(Instruction* instr) {
-  Arm64OperandConverter i(this, instr);
-  Register input = i.InputRegister32(0);
-  std::vector<std::pair<int32_t, Label*>> cases;
-  for (size_t index = 2; index < instr->InputCount(); index += 2) {
-    cases.push_back({i.InputInt32(index + 0), GetLabel(i.InputRpo(index + 1))});
-  }
-  AssembleArchBinarySearchSwitchRange(input, i.InputRpo(1), cases.data(),
-                                      cases.data() + cases.size());
 }
 
 void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {

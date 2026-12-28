@@ -1348,35 +1348,21 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   void JumpIfSmi(Register value, Label* smi_label,
                  Label::Distance distance = Label::kFar);
 
-  // AssembleArchBinarySearchSwitchRange Use JumpIfEqual and JumpIfLessThan.
-  // In V8_COMPRESS_POINTERS, the compare is done with the lower 32 bits of the
-  // input.
-  // The sign extension has been moved to AssembleArchBinarySearchSwitch. When
-  // called from AssembleArchBinarySearchSwitchRange, the flag
-  // signext_if_compress_pointer is set to false, indicating that sign extension
-  // has already been handled upstream.
-  void JumpIfEqual(Register a, int32_t b, Label* dest,
-                   bool signext_if_compress_pointer = true) {
-#ifdef V8_COMPRESS_POINTERS
-    if (signext_if_compress_pointer) {
-      SignExtendWord(a, a);
-    } else {
-      AssertSignExtended(a);
-    }
+  // Expects `a` to be sign-extended to 64 bits on riscv64.
+  void JumpIfEqual(Register a, int32_t b, Label* dest) {
+#if defined(V8_TARGET_ARCH_RISCV64)
+    AssertSignExtended(a);
 #endif
     Branch(dest, eq, a, Operand(b));
   }
 
-  void JumpIfLessThan(Register a, int32_t b, Label* dest,
-                      bool signext_if_compress_pointer = true) {
-#ifdef V8_COMPRESS_POINTERS
-    if (signext_if_compress_pointer) {
-      SignExtendWord(a, a);
-    } else {
-      AssertSignExtended(a);
-    }
+  void JumpIfLessThanOrJumpIfEqual(Register a, int32_t b, Label* if_less,
+                                   Label* if_equal) {
+#if defined(V8_TARGET_ARCH_RISCV64)
+    AssertSignExtended(a);
 #endif
-    Branch(dest, lt, a, Operand(b));
+    Branch(if_less, lt, a, Operand(b));
+    Branch(if_equal, eq, a, Operand(b));
   }
 
   void JumpIfUnsignedLessThan(Register x, int32_t y, Label* dest) {
