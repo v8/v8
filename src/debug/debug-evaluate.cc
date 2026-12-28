@@ -670,7 +670,6 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kArrayReduceRight:
     // Trace builtins.
     case Builtin::kIsTraceCategoryEnabled:
-    case Builtin::kTrace:
     // TypedArray builtins.
     // TypedArray.from and TypedArray.of are intentionally excluded: they invoke
     // the receiver as a constructor and write elements into the returned

@@ -7933,6 +7933,27 @@ TEST_F(DebugTest, CachedRecursiveStrictDirectEvalContextSync) {
   CheckDebuggerUnloaded();
 }
 
+TEST_F(DebugTest, SideEffectCheckRejectsTrace) {
+  v8::Isolate* isolate = this->isolate();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Context> env = v8::Context::New(isolate);
+  v8::Context::Scope context_scope(env);
+
+  v8::Local<v8::Object> extras = env->GetExtrasBindingObject();
+  v8::Local<v8::Value> trace_fn;
+  if (extras->Get(env, v8_str(isolate, "trace")).ToLocal(&trace_fn) &&
+      trace_fn->IsFunction()) {
+    CHECK(env->Global()
+              ->Set(env, v8_str(isolate, "v8Trace"), trace_fn)
+              .FromJust());
+    v8::TryCatch try_catch(isolate);
+    v8::MaybeLocal<v8::Value> res = v8::debug::EvaluateGlobal(
+        isolate, v8_str(isolate, "v8Trace(73, 'v8', 'test', 0, 0)"),
+        v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect);
+    CHECK(res.IsEmpty());
+    CHECK(try_catch.HasCaught());
+  }
+}
 }  // namespace
 
 }  // namespace debug_unittest
