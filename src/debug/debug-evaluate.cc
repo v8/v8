@@ -867,6 +867,9 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kSetPrototypeForEach:
     case Builtin::kSetPrototypeGetSize:
     case Builtin::kSetPrototypeHas:
+    case Builtin::kSetPrototypeIsDisjointFrom:
+    case Builtin::kSetPrototypeIsSubsetOf:
+    case Builtin::kSetPrototypeIsSupersetOf:
     case Builtin::kSetPrototypeValues:
     // WeakSet builtins.
     case Builtin::kWeakSetConstructor:

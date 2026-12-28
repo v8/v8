@@ -1,0 +1,34 @@
+Tests side-effect-free Set.prototype methods.
+
+Running test: testFastPathSets
+c.isSubsetOf(a): true
+a.isSubsetOf(c): false
+a.isSupersetOf(c): true
+c.isSupersetOf(a): false
+a.isDisjointFrom(d): true
+a.isDisjointFrom(b): false
+
+Running test: testFastPathMap
+c.isSubsetOf(map): false
+a.isSupersetOf(map): false
+d.isDisjointFrom(map): true
+
+Running test: testSlowPathSetLike
+new Set([2]).isSubsetOf(pureSetLike): true
+a.isSupersetOf(pureSetLike): false
+a.isDisjointFrom(pureSetLike): false
+a.isSupersetOf(badSetLikeSize): THREW EvalError
+a.isSupersetOf(badSetLikeSizeValueOf): THREW EvalError
+a.isSubsetOf(badSetLikeHas): THREW EvalError
+a.isSupersetOf(badSetLikeKeys): THREW EvalError
+a.isSupersetOf(setLikeExistingIter): THREW EvalError
+a.isDisjointFrom(setLikeBadReturn): THREW EvalError
+a.isSupersetOf(setLikeBadReturn): THREW EvalError
+Set.prototype.isSubsetOf.call({}, a): THREW TypeError
+
+Running test: testDisallowedSetMethods
+a.union(b): THREW EvalError
+a.intersection(b): THREW EvalError
+a.difference(b): THREW EvalError
+a.symmetricDifference(b): THREW EvalError
+sideEffect: 0
