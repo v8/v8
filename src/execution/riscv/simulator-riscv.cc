@@ -9518,36 +9518,46 @@ V8_INLINE void Simulator::DecodeInstruction(Instruction* instr) {
     return;
   }
 
-  switch (instr_.InstructionType()) {
-    case Instruction::kRType:
-      DecodeRVRType();
-      break;
-    case Instruction::kR4Type:
-      DecodeRVR4Type();
-      break;
-    case Instruction::kIType:
-      DecodeRVIType();
-      break;
-    case Instruction::kSType:
-      DecodeRVSType();
-      break;
-    case Instruction::kBType:
-      DecodeRVBType();
-      break;
-    case Instruction::kUType:
-      DecodeRVUType();
-      break;
-    case Instruction::kJType:
-      DecodeRVJType();
-      break;
+  // Dispatch on the major opcode rather than on the instruction type, which
+  // several opcodes share. With the opcode known, the compiler reduces each
+  // inlined copy of a decoder to the instructions of that one opcode.
+#define DECODE_OPCODE(opcode, type, Decoder)                \
+  case opcode >> 2:                                         \
+    DCHECK_EQ(instr_.InstructionType(), Instruction::type); \
+    V8_ASSUME((bits & kBaseOpcodeMask) == opcode);          \
+    Decoder();                                              \
+    break;
+  // The two lowest bits of the opcode are set in every 32-bit instruction.
+  const Instr bits = instr_.InstructionBits();
+  switch ((bits & kBaseOpcodeMask) >> 2) {
+    DECODE_OPCODE(LOAD, kIType, DecodeRVIType)
+    DECODE_OPCODE(LOAD_FP, kIType, DecodeRVIType)
+    DECODE_OPCODE(MISC_MEM, kIType, DecodeRVIType)
+    DECODE_OPCODE(OP_IMM, kIType, DecodeRVIType)
+    DECODE_OPCODE(OP_IMM_32, kIType, DecodeRVIType)
+    DECODE_OPCODE(JALR, kIType, DecodeRVIType)
+    DECODE_OPCODE(SYSTEM, kIType, DecodeRVIType)
+    DECODE_OPCODE(AUIPC, kUType, DecodeRVUType)
+    DECODE_OPCODE(LUI, kUType, DecodeRVUType)
+    DECODE_OPCODE(STORE, kSType, DecodeRVSType)
+    DECODE_OPCODE(STORE_FP, kSType, DecodeRVSType)
+    DECODE_OPCODE(AMO, kRType, DecodeRVRType)
+    DECODE_OPCODE(OP, kRType, DecodeRVRType)
+    DECODE_OPCODE(OP_32, kRType, DecodeRVRType)
+    DECODE_OPCODE(OP_FP, kRType, DecodeRVRType)
+    DECODE_OPCODE(MADD, kR4Type, DecodeRVR4Type)
+    DECODE_OPCODE(MSUB, kR4Type, DecodeRVR4Type)
+    DECODE_OPCODE(NMSUB, kR4Type, DecodeRVR4Type)
+    DECODE_OPCODE(NMADD, kR4Type, DecodeRVR4Type)
+    DECODE_OPCODE(BRANCH, kBType, DecodeRVBType)
+    DECODE_OPCODE(JAL, kJType, DecodeRVJType)
 #ifdef CAN_USE_RVV_INSTRUCTIONS
-    case Instruction::kVType:
-      DecodeVType();
-      break;
+    DECODE_OPCODE(OP_V, kVType, DecodeVType)
 #endif
     default:
       UnrecognizedInstruction(instr);
   }
+#undef DECODE_OPCODE
   if (!pc_modified_) {
     registers_[pc] = reinterpret_cast<sreg_t>(instr) + kInstrSize;
   }
