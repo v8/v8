@@ -1,0 +1,25 @@
+Tests side-effect-free ArrayBuffer and SharedArrayBuffer getters.
+
+Running test: testArrayBufferGetters
+ab.detached: false
+detachedAb.detached: true
+ab.resizable: false
+ab.maxByteLength: 8
+detachedAb.maxByteLength: 0
+rab.resizable: true
+rab.maxByteLength: 16
+abDetached.call({}): THREW TypeError
+abMax.call(sab): THREW TypeError
+abResizable.call(null): THREW TypeError
+
+Running test: testSharedArrayBufferGetters
+sab.byteLength: 8
+sab.growable: false
+sab.maxByteLength: 8
+gsab.byteLength: 4
+gsab.growable: true
+gsab.maxByteLength: 16
+sabByteLen.call({}): THREW TypeError
+sabByteLen.call(ab): THREW TypeError
+sabGrowable.call(ab): THREW TypeError
+sabMax.call(null): THREW TypeError

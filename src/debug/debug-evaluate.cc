@@ -705,9 +705,16 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     // ArrayBuffer builtins.
     case Builtin::kArrayBufferConstructor:
     case Builtin::kArrayBufferPrototypeGetByteLength:
+    case Builtin::kArrayBufferPrototypeGetDetached:
+    case Builtin::kArrayBufferPrototypeGetMaxByteLength:
+    case Builtin::kArrayBufferPrototypeGetResizable:
     case Builtin::kArrayBufferIsView:
     case Builtin::kArrayBufferPrototypeSlice:
     case Builtin::kReturnReceiver:
+    // SharedArrayBuffer builtins.
+    case Builtin::kSharedArrayBufferPrototypeGetByteLength:
+    case Builtin::kSharedArrayBufferPrototypeGetGrowable:
+    case Builtin::kSharedArrayBufferPrototypeGetMaxByteLength:
     // Atomics builtins.
     case Builtin::kAtomicsIsLockFree:
     case Builtin::kAtomicsLoad:
