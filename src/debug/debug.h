@@ -675,10 +675,11 @@ class V8_EXPORT_PRIVATE Debug {
   std::unique_ptr<TemporaryObjectsTracker> temporary_objects_;
 
   // Snapshot of mutable per-context data saved during side-effect check mode
-  // and restored on exit. Currently only regexp_last_match_info is preserved.
+  // and restored on exit.
   struct NativeContextSnapshot {
     IndirectHandle<NativeContext> context;
     IndirectHandle<RegExpMatchInfo> regexp_last_match_info;
+    IndirectHandle<HeapObject> array_join_stack;
   };
   void SnapshotNativeContext(DirectHandle<NativeContext> context);
   void RestoreNativeContextSnapshots();

@@ -1,0 +1,13 @@
+Tests that side-effect termination restores cross-realm array_join_stack.
+
+Running test: testCrossRealmJoinStack
+before: "hello"
+during: THREW EvalError
+after: "hello"
+count: 0
+during js concat: THREW EvalError
+after js concat: "world"
+
+Running test: testPausedInsideJoin
+paused inner join: THREW EvalError
+resumed outer join: "outer"

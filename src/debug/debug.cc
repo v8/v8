@@ -3875,17 +3875,25 @@ void Debug::SnapshotNativeContext(DirectHandle<NativeContext> context) {
   RegExpMatchInfo::CopyElements(isolate_, *match_info_copy, 0,
                                 *current_match_info, 0, register_count,
                                 SKIP_WRITE_BARRIER);
+  Handle<HeapObject> array_join_stack_copy(context->array_join_stack(),
+                                           isolate_);
+  if (Handle<FixedArray> stack; TryCast(array_join_stack_copy, &stack)) {
+    array_join_stack_copy = isolate_->factory()->CopyFixedArray(stack);
+  }
   native_context_snapshots_.push_back(
       {isolate_->global_handles()->Create(*context),
-       isolate_->global_handles()->Create(*match_info_copy)});
+       isolate_->global_handles()->Create(*match_info_copy),
+       isolate_->global_handles()->Create(*array_join_stack_copy)});
 }
 
 void Debug::RestoreNativeContextSnapshots() {
   for (const NativeContextSnapshot& snapshot : native_context_snapshots_) {
     snapshot.context->set_regexp_last_match_info(
         *snapshot.regexp_last_match_info);
+    snapshot.context->set_array_join_stack(*snapshot.array_join_stack);
     GlobalHandles::Destroy(snapshot.context.location());
     GlobalHandles::Destroy(snapshot.regexp_last_match_info.location());
+    GlobalHandles::Destroy(snapshot.array_join_stack.location());
   }
   native_context_snapshots_.clear();
 }
@@ -3936,16 +3944,17 @@ bool Debug::PerformSideEffectCheck(DirectHandle<JSFunction> function,
       debug_info->GetSideEffectState(isolate_);
   if (shared->HasBuiltinId()) {
     PrepareBuiltinForSideEffectCheck(isolate_, shared->builtin_id());
-    if (side_effect_state != DebugInfo::kHasSideEffects) {
-      DCHECK(!native_context_snapshots_.empty());
-      if (*native_context_snapshots_[0].context != function->native_context()) {
-        // Builtins may mutate per-context data on their own realm (currently
-        // only regexp_last_match_info). Snapshot the callee's native context on
-        // first entry so StopSideEffectCheckMode restores it alongside the
-        // entry context.
-        SnapshotNativeContext(
-            direct_handle(function->native_context(), isolate_));
-      }
+  }
+  if (side_effect_state != DebugInfo::kHasSideEffects) {
+    DCHECK(!native_context_snapshots_.empty());
+    if (*native_context_snapshots_[0].context != function->native_context()) {
+      // Builtins and JS functions (e.g. via fast ToPrimitive/ToString on
+      // arrays) may mutate per-context data on their own realm
+      // (regexp_last_match_info, array_join_stack). Snapshot the callee's
+      // native context on first entry so StopSideEffectCheckMode restores it
+      // alongside the entry context.
+      SnapshotNativeContext(
+          direct_handle(function->native_context(), isolate_));
     }
   }
   switch (side_effect_state) {
