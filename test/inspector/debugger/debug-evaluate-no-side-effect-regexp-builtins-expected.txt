@@ -1,0 +1,24 @@
+Tests side-effect-free RegExp.prototype flag and source getters.
+
+Running test: testRegExpInstanceGetters
+re.source: "foo"
+RegExp.prototype.source: "(?:)"
+re.flags: "dgimsuy"
+re.dotAll: true
+re.global: true
+re.hasIndices: true
+re.ignoreCase: true
+re.multiline: true
+re.sticky: true
+re.unicode: true
+re.unicodeSets: false
+rev.unicodeSets: true
+flagsGetter.call({global: true, unicode: true}): "gu"
+
+Running test: testInvalidAndSideEffectingReceivers
+flagsGetter.call(1): THREW TypeError
+flagsGetter.call(badFlagsObj): THREW EvalError
+sourceGetter.call({}): THREW TypeError
+globalGetter.call({}): THREW TypeError
+re.test("foo"): THREW EvalError
+sideEffect: 0

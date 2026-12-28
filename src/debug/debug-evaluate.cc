@@ -970,6 +970,16 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kErrorConstructor:
     // RegExp builtins.
     case Builtin::kRegExpConstructor:
+    case Builtin::kRegExpPrototypeDotAllGetter:
+    case Builtin::kRegExpPrototypeFlagsGetter:
+    case Builtin::kRegExpPrototypeGlobalGetter:
+    case Builtin::kRegExpPrototypeHasIndicesGetter:
+    case Builtin::kRegExpPrototypeIgnoreCaseGetter:
+    case Builtin::kRegExpPrototypeMultilineGetter:
+    case Builtin::kRegExpPrototypeSourceGetter:
+    case Builtin::kRegExpPrototypeStickyGetter:
+    case Builtin::kRegExpPrototypeUnicodeGetter:
+    case Builtin::kRegExpPrototypeUnicodeSetsGetter:
     // Reflect builtins.
     case Builtin::kReflectApply:
     case Builtin::kReflectConstruct:
@@ -1137,17 +1147,8 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kRegExpPrototypeTest:
     case Builtin::kRegExpPrototypeExec:
     case Builtin::kRegExpPrototypeSplit:
-    case Builtin::kRegExpPrototypeFlagsGetter:
-    case Builtin::kRegExpPrototypeGlobalGetter:
-    case Builtin::kRegExpPrototypeHasIndicesGetter:
-    case Builtin::kRegExpPrototypeIgnoreCaseGetter:
     case Builtin::kRegExpPrototypeMatch:
     case Builtin::kRegExpPrototypeMatchAll:
-    case Builtin::kRegExpPrototypeMultilineGetter:
-    case Builtin::kRegExpPrototypeDotAllGetter:
-    case Builtin::kRegExpPrototypeUnicodeGetter:
-    case Builtin::kRegExpPrototypeUnicodeSetsGetter:
-    case Builtin::kRegExpPrototypeStickyGetter:
     case Builtin::kRegExpPrototypeReplace:
     case Builtin::kRegExpPrototypeSearch:
       return DebugInfo::kRequiresRuntimeChecks;
