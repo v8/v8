@@ -976,11 +976,19 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kCallSitePrototypeGetColumnNumber:
     case Builtin::kCallSitePrototypeGetEnclosingColumnNumber:
     case Builtin::kCallSitePrototypeGetEnclosingLineNumber:
+    case Builtin::kCallSitePrototypeGetEvalOrigin:
     case Builtin::kCallSitePrototypeGetFileName:
+    case Builtin::kCallSitePrototypeGetFunction:
+    case Builtin::kCallSitePrototypeGetFunctionName:
     case Builtin::kCallSitePrototypeGetLineNumber:
+    case Builtin::kCallSitePrototypeGetMethodName:
     case Builtin::kCallSitePrototypeGetPosition:
+    case Builtin::kCallSitePrototypeGetPromiseIndex:
     case Builtin::kCallSitePrototypeGetScriptHash:
     case Builtin::kCallSitePrototypeGetScriptNameOrSourceURL:
+    case Builtin::kCallSitePrototypeGetThis:
+    case Builtin::kCallSitePrototypeGetTypeName:
+    case Builtin::kCallSitePrototypeToString:
     // Iterator builtins.
     case Builtin::kIteratorPrototypeGetConstructor:
     case Builtin::kIteratorPrototypeGetToStringTag:

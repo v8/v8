@@ -1,0 +1,34 @@
+Tests side-effect-free CallSite frame inspection and toString builtins.
+
+Running test: setup
+
+Running test: testCallSiteFrame
+normalSite.getEvalOrigin(): undefined
+typeof evalSite.getEvalOrigin() === "string": true
+evalSite.getEvalOrigin().indexOf("eval at") === 0: true
+normalSite.getFunction() === normalFn: true
+strictSite.getFunction(): undefined
+normalSite.getFunctionName(): "normalFn"
+methodSite.getMethodName(): "myMethod"
+normalSite.getMethodName(): "normalFn"
+normalSite.getPromiseIndex(): null
+(function() { if (promiseAllSite) return promiseAllSite.getPromiseIndex(); return null; })(): 1
+normalSite.getThis() === globalThis: true
+strictSite.getThis(): undefined
+methodSite.getTypeName(): "ReceiverType"
+ctorSite.getTypeName(): null
+typeof normalSite.toString() === "string": true
+evalSite.toString().indexOf("evalFn") >= 0: true
+asyncSite.toString().indexOf("async outer") >= 0: true
+ctorSite.toString().indexOf("new MyCtor") >= 0: true
+methodSite.toString().indexOf("ReceiverType.myMethod") >= 0: true
+
+Running test: testNonCallSiteReceivers
+csProto.getEvalOrigin.call({}): THREW TypeError
+csProto.getFunction.call({}): THREW TypeError
+csProto.getFunctionName.call({}): THREW TypeError
+csProto.getMethodName.call({}): THREW TypeError
+csProto.getPromiseIndex.call({}): THREW TypeError
+csProto.getThis.call({}): THREW TypeError
+csProto.getTypeName.call({}): THREW TypeError
+csProto.toString.call(null): THREW TypeError
