@@ -1,0 +1,16 @@
+Tests that IterableForEach fast paths do not advance pre-existing iterators.
+
+Running test: testWithoutDebuggerEnable
+Math.sumPrecise([1, 2, 3]): THREW EvalError
+Math.sumPrecise(arrIter): THREW EvalError
+Math.sumPrecise(arrIterThrow): THREW EvalError
+Math.sumPrecise(setIter): THREW EvalError
+Math.sumPrecise(setKeysIter): THREW EvalError
+Math.sumPrecise(setIterThrow): THREW EvalError
+Math.sumPrecise(wrapper): THREW EvalError
+arrIter.next().value: 1
+arrIterThrow.next().value: 1
+setIter.next().value: 10
+setKeysIter.next().value: 4
+setIterThrow.next().value: 10
+wrappedArrIter.next().value: 7

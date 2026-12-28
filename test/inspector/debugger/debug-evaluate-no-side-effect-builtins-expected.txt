@@ -70,6 +70,7 @@ typed_array.reverse();: EvalError
 typed_array.set();: EvalError
 typed_array.sort();: EvalError
 Math.random();: EvalError
+Math.sumPrecise([0.5, -0.5]);: EvalError
 new Number(): Number
 new String(): String
 String.fromCodePoint(0x20):  

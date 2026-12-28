@@ -479,7 +479,7 @@ contextGroup.addScript(source);
     if (f === 'random') {
       await fail('Math.random();');
     } else if (f === 'sumPrecise') {
-      await success(Math[f]([0.5, -0.5]), `Math.${f}([0.5, -0.5]);`, false);
+      await fail('Math.sumPrecise([0.5, -0.5]);');
     } else {
       await success(Math[f](0.5, -0.5), `Math.${f}(0.5, -0.5);`, false);
     }
