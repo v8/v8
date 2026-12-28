@@ -8,7 +8,7 @@ someGlobalCollator.resolvedOptions() : ok
 
 Running test: testDateTimeFormat
 Intl.DateTimeFormat.supportedLocalesOf(["en-US"]) : ok
-new Intl.DateTimeFormat("en-US") : ok
+new Intl.DateTimeFormat("en-US") : throws
 someGlobalDateTimeFormat.format(new Date(2021, 5)) : ok
 someGlobalDateTimeFormat.formatToParts(new Date(2021, 5)) : ok
 someGlobalDateTimeFormat.resolvedOptions() : ok
@@ -55,7 +55,7 @@ someGlobalLocale.toString() : ok
 
 Running test: testNumberFormat
 Intl.NumberFormat.supportedLocalesOf(["en-US"]) : ok
-new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }) : ok
+new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }) : throws
 someGlobalNumberFormat.format(1) : ok
 someGlobalNumberFormat.formatToParts(1) : ok
 someGlobalNumberFormat.resolvedOptions() : ok

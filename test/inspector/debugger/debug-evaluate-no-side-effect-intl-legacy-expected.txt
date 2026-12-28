@@ -1,0 +1,19 @@
+Tests that legacy Intl [[Call]] cannot mutate pre-existing receivers.
+
+Running test: testLegacyCallRejectedOnExisting
+Intl.NumberFormat.call(nfTarget, "de-DE"): THREW EvalError
+Object.getOwnPropertySymbols(nfTarget).length: 0
+Intl.DateTimeFormat.call(dtfTarget, "de-DE"): THREW EvalError
+Object.getOwnPropertySymbols(dtfTarget).length: 0
+Intl.NumberFormat.call(existingNf, "fr-FR"): THREW EvalError
+Object.getOwnPropertySymbols(existingNf).length: 0
+Intl.DateTimeFormat.call(existingDtf, "fr-FR"): THREW EvalError
+Object.getOwnPropertySymbols(existingDtf).length: 0
+
+Running test: testLegacyCallRejectedOnTemporary
+Intl.NumberFormat.call(Object.create(Intl.NumberFormat.prototype), "de-DE").resolvedOptions().locale: THREW EvalError
+Intl.DateTimeFormat.call(Object.create(Intl.DateTimeFormat.prototype), "de-DE").resolvedOptions().locale: THREW EvalError
+new Intl.NumberFormat("de-DE"): THREW EvalError
+new Intl.DateTimeFormat("de-DE"): THREW EvalError
+Intl.Collator.call(colTarget, "de-DE").resolvedOptions().locale: "de"
+Object.getOwnPropertySymbols(colTarget).length: 0

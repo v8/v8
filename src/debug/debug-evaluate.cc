@@ -1087,7 +1087,6 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kCollatorPrototypeResolvedOptions:
     case Builtin::kCollatorSupportedLocalesOf:
     // Intl.DateTimeFormat builtins.
-    case Builtin::kDateTimeFormatConstructor:
     case Builtin::kDateTimeFormatInternalFormat:
     case Builtin::kDateTimeFormatPrototypeFormat:
     case Builtin::kDateTimeFormatPrototypeFormatRange:
@@ -1137,7 +1136,6 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kLocalePrototypeToString:
     case Builtin::kLocalePrototypeVariants:
     // Intl.NumberFormat builtins.
-    case Builtin::kNumberFormatConstructor:
     case Builtin::kNumberFormatInternalFormatNumber:
     case Builtin::kNumberFormatPrototypeFormatNumber:
     case Builtin::kNumberFormatPrototypeFormatRange:
