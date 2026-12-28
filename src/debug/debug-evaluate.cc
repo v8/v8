@@ -621,6 +621,9 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kObjectIsFrozen:
     case Builtin::kObjectIsSealed:
     case Builtin::kObjectKeys:
+    case Builtin::kObjectLookupGetter:
+    case Builtin::kObjectLookupSetter:
+    case Builtin::kObjectPrototypeGetProto:
     case Builtin::kObjectPrototypeValueOf:
     case Builtin::kObjectValues:
     case Builtin::kObjectPrototypeHasOwnProperty:
@@ -962,12 +965,16 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kFastFunctionPrototypeBind:
     case Builtin::kFunctionPrototypeCall:
     case Builtin::kFunctionPrototypeApply:
+    case Builtin::kFunctionPrototypeHasInstance:
     case Builtin::kFunctionPrototypeLegacyArgumentsGetter:
     case Builtin::kFunctionPrototypeLegacyArgumentsSetter:
     case Builtin::kFunctionPrototypeLegacyCallerGetter:
     case Builtin::kFunctionPrototypeLegacyCallerSetter:
     // Error builtins.
     case Builtin::kErrorConstructor:
+    // Iterator builtins.
+    case Builtin::kIteratorPrototypeGetConstructor:
+    case Builtin::kIteratorPrototypeGetToStringTag:
     // RegExp builtins.
     case Builtin::kRegExpCapture1Getter:
     case Builtin::kRegExpCapture2Getter:
@@ -999,12 +1006,14 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     // Reflect builtins.
     case Builtin::kReflectApply:
     case Builtin::kReflectConstruct:
+    case Builtin::kReflectGet:
     case Builtin::kReflectGetOwnPropertyDescriptor:
     case Builtin::kReflectGetPrototypeOf:
     case Builtin::kReflectHas:
     case Builtin::kReflectIsExtensible:
     case Builtin::kReflectOwnKeys:
     // Internal.
+    case Builtin::kEmptyFunction:
     case Builtin::kStrictPoisonPillThrower:
     case Builtin::kAllocateInYoungGeneration:
     case Builtin::kAllocateInOldGeneration:

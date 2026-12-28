@@ -1,0 +1,39 @@
+Tests side-effect-free Object, Function, Reflect, and Iterator metadata builtins.
+
+Running test: testObjectBuiltins
+Object.fromEntries([["a", 1], ["b", 2]]): THREW EvalError
+obj.__proto__ === proto: true
+Object.prototype.__lookupGetter__.call(obj, "x") === myGetter: true
+Object.prototype.__lookupSetter__.call(obj, "x") === mySetter: true
+obj.__lookupGetter__("p"): undefined
+obj.__lookupGetter__("missing"): undefined
+obj.__lookupSetter__("missing"): undefined
+childOfPureProxy.__lookupGetter__("g") === protoGetter: true
+childOfPureProxy.__lookupSetter__("g"): undefined
+childOfNullProxy.__lookupGetter__("missing"): undefined
+childOfBadProxy.__lookupGetter__("x"): THREW EvalError
+Object.prototype.__lookupGetter__.call(null, "x"): THREW TypeError
+Object.prototype.__lookupSetter__.call(undefined, "x"): THREW TypeError
+obj.__lookupGetter__(badKey): THREW EvalError
+obj.__lookupSetter__(badKey): THREW EvalError
+Object.prototype.__proto__ === null: true
+Object.getOwnPropertyDescriptor(Object.prototype, "__proto__").get.call(null): THREW TypeError
+obj.__proto__ = {}: THREW EvalError
+
+Running test: testReflectAndFunction
+Reflect.get(obj, "p"): 1
+Reflect.get(receiverTarget, "val", receiverObj): 77
+Reflect.get(pureProxyTarget, "a"): 10
+Reflect.get(badProxyTarget, "a"): THREW EvalError
+Reflect.get(childOfPureProxy, "g"): 99
+Reflect.get(badObj, "x"): THREW EvalError
+Reflect.get(1, "p"): THREW TypeError
+Reflect.get(obj, badKey): THREW EvalError
+Function.prototype[Symbol.hasInstance].call(Ctor, inst): true
+Function.prototype[Symbol.hasInstance].call(Ctor, {}): false
+Function.prototype(): undefined
+
+Running test: testIteratorMetadata
+Iterator.prototype.constructor === Iterator: true
+Iterator.prototype[Symbol.toStringTag]: "Iterator"
+sideEffect: 0
