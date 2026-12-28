@@ -1689,11 +1689,19 @@ void RunTargetOptionsEnvChecks(Checker* checker) {
   const std::string base_dir = dir != nullptr ? std::string(dir) : "";
   const std::string plain_elf = base_dir + "/plain";
   const std::string ubsan_elf = base_dir + "/ubsan";
-  const std::string asan_elf = base_dir + "/asan";
-  const bool wrote =
-      dir != nullptr && write_elf(plain_elf, {"main"}) &&
-      write_elf(ubsan_elf, {"__ubsan_handle_cfi_check_fail"}) &&
-      write_elf(asan_elf, {"__asan_init", "__ubsan_default_options"});
+  const std::string asan_only_elf = base_dir + "/asan_only";
+  const std::string asan_ubsan_elf = base_dir + "/asan_ubsan";
+  const std::string tsan_elf = base_dir + "/tsan";
+  const std::string msan_elf = base_dir + "/msan";
+  const bool wrote = dir != nullptr && write_elf(plain_elf, {"main"}) &&
+                     write_elf(ubsan_elf, {"__ubsan_handle_cfi_check_fail"}) &&
+                     write_elf(asan_only_elf, {"__asan_init"}) &&
+                     // Put `__lsan_init` before `__asan_init` to verify the
+                     // scan covers all symbols in `SHT_DYNSYM`.
+                     write_elf(asan_ubsan_elf, {"__lsan_init", "__asan_init",
+                                                "__ubsan_default_options"}) &&
+                     write_elf(tsan_elf, {"__tsan_init"}) &&
+                     write_elf(msan_elf, {"__msan_init"});
 
   ScopedEnv save_ubsan("UBSAN_OPTIONS");
   ScopedEnv save_cfi("CFI_OPTIONS");
@@ -1715,17 +1723,23 @@ void RunTargetOptionsEnvChecks(Checker* checker) {
   TargetOptions opts;
   opts.executable = plain_elf;
   std::string ubsan;
+  std::string asan;
+  std::string tsan;
+  std::string msan;
   std::string cfi;
   auto plain = opts.PlainEnvironment();
   const bool plain_untouched =
       count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 0 &&
+      count_and_get(plain, "ASAN_OPTIONS", &asan) == 0 &&
+      count_and_get(plain, "TSAN_OPTIONS", &tsan) == 0 &&
+      count_and_get(plain, "MSAN_OPTIONS", &msan) == 0 &&
       count_and_get(plain, "CFI_OPTIONS", &cfi) == 1 && cfi == "verbosity=1";
 
   opts.executable = ubsan_elf;
   plain = opts.PlainEnvironment();
   const bool standalone_ok =
       count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 &&
-      ubsan == kStandalone;
+      ubsan == kStandalone && count_and_get(plain, "ASAN_OPTIONS", &asan) == 0;
 
   setenv("UBSAN_OPTIONS", "", 1);
   plain = opts.PlainEnvironment();
@@ -1758,10 +1772,54 @@ void RunTargetOptionsEnvChecks(Checker* checker) {
 
   unsetenv("UBSAN_OPTIONS");
   opts.extra_env.clear();
-  opts.executable = asan_elf;
+
+  opts.executable = asan_only_elf;
   plain = opts.PlainEnvironment();
-  const bool asan_no_abort =
+  const bool asan_only_default =
+      count_and_get(plain, "ASAN_OPTIONS", &asan) == 1 &&
+      asan == "abort_on_error=1" &&
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 0;
+
+  opts.extra_env = {{"ASAN_OPTIONS", "detect_leaks=1"},
+                    {"ASAN_OPTIONS", "abort_on_error=0"}};
+  plain = opts.PlainEnvironment();
+  const bool asan_only_override =
+      count_and_get(plain, "ASAN_OPTIONS", &asan) == 1 &&
+      asan == "abort_on_error=1:detect_leaks=1:abort_on_error=0";
+
+  opts.extra_env.clear();
+  opts.executable = tsan_elf;
+  setenv("TSAN_OPTIONS", "halt_on_error=0", 1);
+  plain = opts.PlainEnvironment();
+  const bool tsan_default =
+      count_and_get(plain, "TSAN_OPTIONS", &tsan) == 1 &&
+      tsan == "halt_on_error=1:abort_on_error=1:halt_on_error=0";
+  unsetenv("TSAN_OPTIONS");
+
+  opts.executable = msan_elf;
+  plain = opts.PlainEnvironment();
+  const bool msan_default = count_and_get(plain, "MSAN_OPTIONS", &msan) == 1 &&
+                            msan == "abort_on_error=1";
+
+  checker->Check(
+      "target env: prepends abort defaults for `ASan`, `TSan`, and `MSan`",
+      asan_only_default && asan_only_override && tsan_default && msan_default,
+      "asan=" + asan + " tsan=" + tsan + " msan=" + msan);
+
+  opts.executable = asan_ubsan_elf;
+  plain = opts.PlainEnvironment();
+  const bool asan_ubsan_defaults =
+      count_and_get(plain, "ASAN_OPTIONS", &asan) == 1 &&
+      asan == "abort_on_error=1" &&
       count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 && ubsan == kLocal;
+
+  setenv("ASAN_OPTIONS", "abort_on_error=0", 1);
+  plain = opts.PlainEnvironment();
+  const bool asan_ubsan_caller_wins =
+      count_and_get(plain, "ASAN_OPTIONS", &asan) == 1 &&
+      asan == "abort_on_error=1:abort_on_error=0" &&
+      count_and_get(plain, "UBSAN_OPTIONS", &ubsan) == 1 && ubsan == kLocal;
+  unsetenv("ASAN_OPTIONS");
 
   opts.executable = ubsan_elf;
   setenv("CFI_OPTIONS", "abort_on_error=0", 1);
@@ -1782,14 +1840,17 @@ void RunTargetOptionsEnvChecks(Checker* checker) {
 
   checker->Check(
       "target env: avoids clobbering `abort_on_error` across sanitizers",
-      asan_no_abort && cfi_blocks_abort && quoted_ignored &&
-          asan_env_blocks_abort,
-      ubsan);
+      asan_ubsan_defaults && asan_ubsan_caller_wins && cfi_blocks_abort &&
+          quoted_ignored && asan_env_blocks_abort,
+      "asan=" + asan + " ubsan=" + ubsan);
 
   if (dir != nullptr) {
     unlink(plain_elf.c_str());
     unlink(ubsan_elf.c_str());
-    unlink(asan_elf.c_str());
+    unlink(asan_only_elf.c_str());
+    unlink(asan_ubsan_elf.c_str());
+    unlink(tsan_elf.c_str());
+    unlink(msan_elf.c_str());
     rmdir(dir);
   }
 }

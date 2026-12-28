@@ -65,9 +65,9 @@ struct TargetOptions {
 
   // Returns the environment for a plain `d8` run without `SHM_ID`. Starts
   // from `InheritedEnvironment()` and applies `extra_env` overrides. For
-  // targets that link `UBSan`, prepends `UBSan`-local defaults to
-  // `UBSAN_OPTIONS`, and adds `abort_on_error=1` only when no other sanitizer
-  // runtime exists and no sibling `*_OPTIONS` sets `abort_on_error`.
+  // linked sanitizers, prepends abort defaults to `ASAN_OPTIONS`,
+  // `TSAN_OPTIONS`, `MSAN_OPTIONS`, and `UBSAN_OPTIONS`. Caller entries stay
+  // last and win over these defaults.
   std::vector<std::pair<std::string, std::string>> PlainEnvironment() const;
 
   // Merges `extra` into `base` without duplicate keys. Sanitizer `*_OPTIONS`

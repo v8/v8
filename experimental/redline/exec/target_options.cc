@@ -36,7 +36,13 @@ std::vector<std::string> SplitWhitespace(const std::string& text) {
 
 using EnvList = std::vector<std::pair<std::string, std::string>>;
 
+constexpr std::string_view kAsanOptionsKey = "ASAN_OPTIONS";
+constexpr std::string_view kTsanOptionsKey = "TSAN_OPTIONS";
+constexpr std::string_view kMsanOptionsKey = "MSAN_OPTIONS";
 constexpr std::string_view kUbsanOptionsKey = "UBSAN_OPTIONS";
+// Aborts on sanitizer errors so `REPRL` records a crash, not a plain exit.
+constexpr std::string_view kAbortOnErrorDefault = "abort_on_error=1";
+constexpr std::string_view kTsanDefaults = "halt_on_error=1:abort_on_error=1";
 // `UBSan`-local defaults (`ubsan_flags.inc`) so recover builds halt and print
 // traces and check kinds without changing shared sanitizer `CommonFlags`.
 constexpr std::string_view kUbsanLocalDefaults =
@@ -46,7 +52,15 @@ constexpr std::string_view kUbsanLocalDefaults =
 constexpr std::string_view kUbsanStandaloneDefaults =
     "halt_on_error=1:print_stacktrace=1:report_error_type=1:abort_on_error=1";
 
-enum class UbsanMode : uint8_t { kNone, kUbsanOnly, kStandalone };
+struct SanitizerMask {
+  bool asan = false;
+  bool tsan = false;
+  bool msan = false;
+  bool ubsan = false;
+  bool other = false;
+
+  bool Any() const { return asan || tsan || msan || ubsan || other; }
+};
 
 constexpr uint64_t kMaxElfSectionBytes = 128ull * 1024 * 1024;
 constexpr size_t kMaxProbeCacheEntries = 64;
@@ -76,28 +90,29 @@ bool SectionInBounds(uint64_t offset, uint64_t size, uint64_t file_size) {
          size <= file_size - offset;
 }
 
-// Inspects the `ELF64` dynamic symbol table to distinguish standalone `UBSan`
-// (or diagnostic `CFI`) targets from builds that also link another sanitizer.
-UbsanMode ProbeElfUbsanMode(int fd, uint64_t file_size) {
+// Inspects the `ELF64` dynamic symbol table to detect linked sanitizer
+// runtimes.
+SanitizerMask ProbeElfSanitizers(int fd, uint64_t file_size) {
+  SanitizerMask mask;
   Elf64_Ehdr ehdr{};
   if (file_size < sizeof(ehdr) || !PreadAll(fd, &ehdr, sizeof(ehdr), 0)) {
-    return UbsanMode::kNone;
+    return mask;
   }
   if (memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 ||
       ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
       ehdr.e_ident[EI_DATA] != ELFDATA2LSB ||
       ehdr.e_shentsize != sizeof(Elf64_Shdr) || ehdr.e_shoff == 0 ||
       ehdr.e_shnum == 0 || ehdr.e_shnum >= SHN_LORESERVE) {
-    return UbsanMode::kNone;
+    return mask;
   }
   const uint64_t sh_bytes =
       static_cast<uint64_t>(ehdr.e_shnum) * sizeof(Elf64_Shdr);
   if (!SectionInBounds(ehdr.e_shoff, sh_bytes, file_size)) {
-    return UbsanMode::kNone;
+    return mask;
   }
   std::vector<Elf64_Shdr> shdrs(ehdr.e_shnum);
   if (!PreadAll(fd, shdrs.data(), sh_bytes, ehdr.e_shoff)) {
-    return UbsanMode::kNone;
+    return mask;
   }
   for (const Elf64_Shdr& sh : shdrs) {
     if (sh.sh_type != SHT_DYNSYM || sh.sh_entsize != sizeof(Elf64_Sym) ||
@@ -108,7 +123,7 @@ UbsanMode ProbeElfUbsanMode(int fd, uint64_t file_size) {
     if (str.sh_type != SHT_STRTAB ||
         !SectionInBounds(sh.sh_offset, sh.sh_size, file_size) ||
         !SectionInBounds(str.sh_offset, str.sh_size, file_size)) {
-      return UbsanMode::kNone;
+      return mask;
     }
     std::vector<Elf64_Sym> syms(sh.sh_size / sizeof(Elf64_Sym));
     std::string dynstr(str.sh_size, '\0');
@@ -116,10 +131,8 @@ UbsanMode ProbeElfUbsanMode(int fd, uint64_t file_size) {
          !PreadAll(fd, syms.data(), sh.sh_size, sh.sh_offset)) ||
         (!dynstr.empty() &&
          !PreadAll(fd, dynstr.data(), str.sh_size, str.sh_offset))) {
-      return UbsanMode::kNone;
+      return mask;
     }
-    bool has_ubsan = false;
-    bool has_other = false;
     for (const Elf64_Sym& sym : syms) {
       if (sym.st_name >= dynstr.size()) {
         continue;
@@ -129,36 +142,34 @@ UbsanMode ProbeElfUbsanMode(int fd, uint64_t file_size) {
       const std::string_view name(dynstr.data() + sym.st_name, len);
       if (name == "__ubsan_default_options" ||
           name.starts_with("__ubsan_handle_")) {
-        has_ubsan = true;
-      } else if (name == "__asan_init" || name == "__tsan_init" ||
-                 name == "__msan_init" || name == "__hwasan_init" ||
-                 name == "__lsan_init") {
-        has_other = true;
-      }
-      if (has_ubsan && has_other) {
-        return UbsanMode::kUbsanOnly;
+        mask.ubsan = true;
+      } else if (name == "__asan_init") {
+        mask.asan = true;
+      } else if (name == "__tsan_init") {
+        mask.tsan = true;
+      } else if (name == "__msan_init") {
+        mask.msan = true;
+      } else if (name == "__hwasan_init" || name == "__lsan_init") {
+        mask.other = true;
       }
     }
-    if (!has_ubsan) {
-      return UbsanMode::kNone;
-    }
-    return has_other ? UbsanMode::kUbsanOnly : UbsanMode::kStandalone;
+    return mask;
   }
-  return UbsanMode::kNone;
+  return mask;
 }
 
-UbsanMode DetectUbsanMode(const std::string& path) {
+SanitizerMask DetectSanitizers(const std::string& path) {
   if (path.empty()) {
-    return UbsanMode::kNone;
+    return {};
   }
   const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
-    return UbsanMode::kNone;
+    return {};
   }
   struct stat st{};
   if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
     close(fd);
-    return UbsanMode::kNone;
+    return {};
   }
   struct Entry {
     dev_t dev;
@@ -166,7 +177,7 @@ UbsanMode DetectUbsanMode(const std::string& path) {
     off_t size;
     int64_t mtime_sec;
     int64_t mtime_nsec;
-    UbsanMode mode;
+    SanitizerMask mask;
   };
   struct Cache {
     std::mutex mu;
@@ -180,19 +191,19 @@ UbsanMode DetectUbsanMode(const std::string& path) {
           e.mtime_sec == static_cast<int64_t>(st.st_mtim.tv_sec) &&
           e.mtime_nsec == static_cast<int64_t>(st.st_mtim.tv_nsec)) {
         close(fd);
-        return e.mode;
+        return e.mask;
       }
     }
   }
-  const UbsanMode mode =
-      ProbeElfUbsanMode(fd, static_cast<uint64_t>(st.st_size));
+  const SanitizerMask mask =
+      ProbeElfSanitizers(fd, static_cast<uint64_t>(st.st_size));
   close(fd);
   std::lock_guard<std::mutex> lock(cache->mu);
   for (const Entry& e : cache->entries) {
     if (e.dev == st.st_dev && e.ino == st.st_ino && e.size == st.st_size &&
         e.mtime_sec == static_cast<int64_t>(st.st_mtim.tv_sec) &&
         e.mtime_nsec == static_cast<int64_t>(st.st_mtim.tv_nsec)) {
-      return mode;
+      return mask;
     }
   }
   if (cache->entries.size() >= kMaxProbeCacheEntries) {
@@ -200,8 +211,8 @@ UbsanMode DetectUbsanMode(const std::string& path) {
   }
   cache->entries.push_back(Entry{
       st.st_dev, st.st_ino, st.st_size, static_cast<int64_t>(st.st_mtim.tv_sec),
-      static_cast<int64_t>(st.st_mtim.tv_nsec), mode});
-  return mode;
+      static_cast<int64_t>(st.st_mtim.tv_nsec), mask});
+  return mask;
 }
 
 bool IsOptionDelimiter(char c) {
@@ -254,23 +265,41 @@ bool HasSiblingAbortOnError(const EnvList& env) {
   return false;
 }
 
-// Prepends the allowed `UBSAN_OPTIONS` defaults so caller entries win.
-void ApplyDefaultUbsanOptions(const std::string& executable, EnvList* env) {
-  const UbsanMode mode = DetectUbsanMode(executable);
-  if (mode == UbsanMode::kNone) {
-    return;
-  }
-  const std::string_view defaults =
-      (mode == UbsanMode::kStandalone && !HasSiblingAbortOnError(*env))
-          ? kUbsanStandaloneDefaults
-          : kUbsanLocalDefaults;
+void PrependSanitizerDefaults(EnvList* env, std::string_view key,
+                              std::string_view defaults) {
   for (auto& [k, v] : *env) {
-    if (k == kUbsanOptionsKey) {
+    if (k == key) {
       v = v.empty() ? std::string(defaults) : std::string(defaults) + ":" + v;
       return;
     }
   }
-  env->emplace_back(std::string(kUbsanOptionsKey), std::string(defaults));
+  env->emplace_back(std::string(key), std::string(defaults));
+}
+
+// Prepends default options for linked sanitizers so caller entries win.
+void ApplyDefaultSanitizerOptions(const std::string& executable, EnvList* env) {
+  const SanitizerMask mask = DetectSanitizers(executable);
+  if (!mask.Any()) {
+    return;
+  }
+  const bool caller_sibling_abort = HasSiblingAbortOnError(*env);
+  if (mask.asan) {
+    PrependSanitizerDefaults(env, kAsanOptionsKey, kAbortOnErrorDefault);
+  }
+  if (mask.tsan) {
+    PrependSanitizerDefaults(env, kTsanOptionsKey, kTsanDefaults);
+  }
+  if (mask.msan) {
+    PrependSanitizerDefaults(env, kMsanOptionsKey, kAbortOnErrorDefault);
+  }
+  if (mask.ubsan) {
+    const bool standalone_ubsan =
+        !mask.asan && !mask.tsan && !mask.msan && !mask.other;
+    const std::string_view defaults =
+        (standalone_ubsan && !caller_sibling_abort) ? kUbsanStandaloneDefaults
+                                                    : kUbsanLocalDefaults;
+    PrependSanitizerDefaults(env, kUbsanOptionsKey, defaults);
+  }
 }
 
 bool IsSanitizerOptionsVar(std::string_view key) {
@@ -395,7 +424,7 @@ TargetOptions::InheritedEnvironment() {
 std::vector<std::pair<std::string, std::string>>
 TargetOptions::PlainEnvironment() const {
   EnvList env = MergeEnvironment(InheritedEnvironment(), extra_env);
-  ApplyDefaultUbsanOptions(executable, &env);
+  ApplyDefaultSanitizerOptions(executable, &env);
   return env;
 }
 
