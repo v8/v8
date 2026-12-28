@@ -1159,6 +1159,13 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kRelativeTimeFormatPrototypeFormatToParts:
     case Builtin::kRelativeTimeFormatPrototypeResolvedOptions:
     case Builtin::kRelativeTimeFormatSupportedLocalesOf:
+    // Intl.Segmenter builtins.
+    case Builtin::kSegmenterConstructor:
+    case Builtin::kSegmenterPrototypeResolvedOptions:
+    case Builtin::kSegmenterPrototypeSegment:
+    case Builtin::kSegmenterSupportedLocalesOf:
+    case Builtin::kSegmentsPrototypeContaining:
+    case Builtin::kSegmentsPrototypeIterator:
       return DebugInfo::kHasNoSideEffect;
 #endif  // V8_INTL_SUPPORT
 

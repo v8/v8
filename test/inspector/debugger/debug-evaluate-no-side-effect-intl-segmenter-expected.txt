@@ -1,0 +1,23 @@
+Tests side-effect-free Intl.Segmenter builtins.
+
+Running test: testSegmenter
+Intl.Segmenter.supportedLocalesOf(["en-US"]): ["en-US"]
+new Intl.Segmenter("en-US", {granularity: "word"}): ok
+new Intl.Segmenter("en-US", {granularity: "grapheme"}): ok
+new Intl.Segmenter("en-US", {granularity: "sentence"}): ok
+new Intl.Segmenter("en-US", {granularity: "invalid"}): THREW RangeError
+segWord.resolvedOptions().granularity: "word"
+segGrapheme.resolvedOptions().granularity: "grapheme"
+segSentence.resolvedOptions().granularity: "sentence"
+Intl.Segmenter.prototype.resolvedOptions.call({}): THREW TypeError
+segWord.segment("abc"): ok
+Intl.Segmenter.prototype.segment.call({}, "abc"): THREW TypeError
+segments.containing(0): {"segment":"hello","index":0,"input":"hello world","isWordLike":true}
+segments.containing(5): {"segment":" ","index":5,"input":"hello world","isWordLike":false}
+segments.containing(-1): undefined
+segments.containing(99): undefined
+graphemeSegs.containing(1).segment: "α"
+segments.containing(badIdx): THREW EvalError
+segments[Symbol.iterator](): ok
+new Intl.Segmenter("en-US", badOpts): THREW EvalError
+sideEffect: 0
