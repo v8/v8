@@ -1,0 +1,12 @@
+Tests side-effect-free Intl.Locale methods.
+
+Running test: testIntlLocaleMethods
+loc.firstDayOfWeek: "mon"
+loc.getCalendars().length > 0: true
+loc.getCollations().length > 0: true
+loc.getHourCycles().length > 0: true
+loc.getNumberingSystems().length > 0: true
+loc.getTextInfo().direction: "ltr"
+loc.getTimeZones().length > 0: true
+typeof loc.getWeekInfo().firstDay === "number": true
+locVar.variants: "1996"

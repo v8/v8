@@ -1,0 +1,22 @@
+Tests side-effect-free coverage for remaining allowlisted builtins.
+
+Running test: testObjectTypedArrayFunction
+Object.hasOwn(obj, "a"): true
+Object.hasOwn(obj, "toString"): false
+Object.prototype.valueOf.call(obj) === obj: true
+u8.length: 4
+typeof sloppyFn.toString() === "string": true
+Function.prototype.bind.call(proxyFn, null): THREW EvalError
+sloppyFn.arguments: null
+sloppyFn.caller: null
+(sloppyFn.arguments = 1, sloppyFn.arguments): THREW EvalError
+(sloppyFn.caller = 1, sloppyFn.caller): THREW EvalError
+strictFn.arguments: THREW TypeError
+
+Running test: testGroupByAndDisposableStack
+Object.groupBy(existingIter1, function(x) { return x; }): THREW EvalError
+Map.groupBy(existingIter2, function(x) { return x; }): THREW EvalError
+(function() { var s = new DisposableStack(); s.use(badDisposable); s.dispose(); })(): THREW EvalError
+(function() { var s = new DisposableStack(); s.defer(function() { sideEffect++; }); s.dispose(); })(): THREW EvalError
+permDS.dispose(): THREW EvalError
+sideEffect: 0

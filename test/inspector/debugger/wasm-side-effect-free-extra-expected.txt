@@ -1,0 +1,10 @@
+Tests side-effect-free WebAssembly.Tag and WebAssembly.Exception.
+
+Running test: testWasmTagAndException
+new WebAssembly.Tag({parameters: ["i32", "i64"]}): ok
+new WebAssembly.Tag(badTagDesc): THREW EvalError
+new WebAssembly.Exception(tag, [42]): ok
+new WebAssembly.Exception(tag, [1], {traceStack: true}): ok
+new WebAssembly.Exception(tag, [badVal]): THREW EvalError
+new WebAssembly.Suspending(function() {}): ok
+sideEffect: 0

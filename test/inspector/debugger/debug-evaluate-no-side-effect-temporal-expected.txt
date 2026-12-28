@@ -1,0 +1,12 @@
+Tests side-effect-free Temporal builtins.
+
+Running test: testAllPureTemporal
+pure: 225/225
+
+Running test: testValueOfAndSideEffects
+valueOf TypeErrors: 8/8
+nanDt: THREW RangeError
+getter in try/catch: THREW EvalError
+toPrimitive: THREW EvalError
+toLocaleString getter: THREW EvalError
+unmodified: true

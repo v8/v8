@@ -350,11 +350,17 @@
 ['not i18n', {
   'debugger/debug-evaluate-no-side-effect-intl': [SKIP],
   'debugger/debug-evaluate-no-side-effect-intl-legacy': [SKIP],
+  'debugger/debug-evaluate-no-side-effect-intl-locale': [SKIP],
   'debugger/debug-evaluate-no-side-effect-intl-segmenter': [SKIP],
   'debugger/debug-evaluate-no-side-effect-runtime-check-intl': [SKIP],
+  'debugger/debug-evaluate-no-side-effect-temporal': [SKIP],
   'runtime/evaluate-side-effect-intl-bound': [SKIP],
   'runtime/evaluate-without-side-effects-i18n': [SKIP],
 }],  # not i18n
+
+['not temporal', {
+  'debugger/debug-evaluate-no-side-effect-temporal': [SKIP],
+}],  # not temporal
 
 ##############################################################################
 ['lite_mode or variant in (nooptimization, jitless, assert_types)', {
