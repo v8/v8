@@ -463,7 +463,7 @@ class V8_EXPORT_PRIVATE MacroAssembler
 
   void JumpIf(Condition cond, V8_REG_IN Register a, int32_t b,
               V8_ASM_BRANCH Label* dest) {
-    cmpl(a, Immediate(b));
+    Cmp(a, b);
     j(cond, dest);
   }
 
