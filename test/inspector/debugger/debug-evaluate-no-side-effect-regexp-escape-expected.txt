@@ -1,0 +1,30 @@
+Tests side-effect-free RegExp static getters, escape, and toString.
+
+Running test: testRegExpEscape
+RegExp.escape(""): ""
+RegExp.escape("a.b*c?"): "\\x61\\.b\\*c\\?"
+RegExp.escape("0abc"): "\\x30abc"
+RegExp.escape("\\n\\t\\u000b\\u000c\\r"): "\\\\n\\\\t\\\\u000b\\\\u000c\\\\r"
+RegExp.escape("\n\t \u00a0"): "\\n\\t\\x20\\xa0"
+RegExp.escape("\u03b1.\u2028\u2029"): "α\\.\\u2028\\u2029"
+RegExp.escape("😀"): "😀"
+RegExp.escape("\ud83d"): "\\ud83d"
+RegExp.escape("\ude00"): "\\ude00"
+RegExp.escape(123): THREW TypeError
+
+Running test: testRegExpToString
+re.toString(): "/foo/gi"
+RegExp.prototype.toString.call({source: "x", flags: "g"}): "/x/g"
+RegExp.prototype.toString.call(1): THREW TypeError
+RegExp.prototype.toString.call(badToStringObj): THREW EvalError
+RegExp.prototype.toString.call(badToStringFlags): THREW EvalError
+
+Running test: testRegExpStaticGetters
+RegExp.input: ">>ab<<"
+RegExp.lastMatch: "ab"
+RegExp.lastParen: "b"
+RegExp.leftContext: ">>"
+RegExp.rightContext: "<<"
+RegExp.lastParen: ""
+RegExp.input = "z": THREW EvalError
+sideEffect: 0

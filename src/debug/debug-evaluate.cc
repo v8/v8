@@ -979,6 +979,11 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kRegExpCapture8Getter:
     case Builtin::kRegExpCapture9Getter:
     case Builtin::kRegExpConstructor:
+    case Builtin::kRegExpEscape:
+    case Builtin::kRegExpInputGetter:
+    case Builtin::kRegExpLastMatchGetter:
+    case Builtin::kRegExpLastParenGetter:
+    case Builtin::kRegExpLeftContextGetter:
     case Builtin::kRegExpPrototypeDotAllGetter:
     case Builtin::kRegExpPrototypeFlagsGetter:
     case Builtin::kRegExpPrototypeGlobalGetter:
@@ -987,8 +992,10 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kRegExpPrototypeMultilineGetter:
     case Builtin::kRegExpPrototypeSourceGetter:
     case Builtin::kRegExpPrototypeStickyGetter:
+    case Builtin::kRegExpPrototypeToString:
     case Builtin::kRegExpPrototypeUnicodeGetter:
     case Builtin::kRegExpPrototypeUnicodeSetsGetter:
+    case Builtin::kRegExpRightContextGetter:
     // Reflect builtins.
     case Builtin::kReflectApply:
     case Builtin::kReflectConstruct:

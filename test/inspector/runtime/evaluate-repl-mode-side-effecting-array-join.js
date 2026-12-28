@@ -7,8 +7,9 @@ let {Protocol} = InspectorTest.start(
 Array.prototype.join.');
 
 Protocol.Runtime.enable();
-(async function () {
-  await evaluateReplWithSideEffects('a=[/a/]')
+(async function() {
+  await evaluateReplWithSideEffects(
+      'a=[{toString() { return globalThis.x = "/a/"; }}]');
   await evaluateRepl('a.toString()');
   await evaluateReplWithSideEffects('a.toString()');
 

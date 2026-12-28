@@ -101,7 +101,7 @@ String.fromCharCode(0x20):
 /a/.compile(): EvalError
 /a/.exec('abc')[0]: a
 /a/.test('abc'): true
-/a/.toString(): EvalError
+/a/.toString(): /a/
 JSON.stringify(JSON.parse('{"abc":[1,2]}')): {"abc":[1,2]}
 Symbol.for("a"): EvalError
 Symbol.keyFor(symbol_for_a): a

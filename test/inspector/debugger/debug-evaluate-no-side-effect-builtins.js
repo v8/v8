@@ -548,7 +548,7 @@ contextGroup.addScript(source);
   await fail(`/a/.compile()`);
   await success('a', `/a/.exec('abc')[0]`);
   await success(true, `/a/.test('abc')`);
-  await fail(`/a/.toString()`);
+  await success('/a/', `/a/.toString()`);
 
   // Test JSON functions.
   await success(
