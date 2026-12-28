@@ -1001,12 +1001,18 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     // Iterator builtins.
     case Builtin::kIteratorFrom:
     case Builtin::kIteratorPrototypeDrop:
+    case Builtin::kIteratorPrototypeEvery:
     case Builtin::kIteratorPrototypeFilter:
+    case Builtin::kIteratorPrototypeFind:
     case Builtin::kIteratorPrototypeFlatMap:
+    case Builtin::kIteratorPrototypeForEach:
     case Builtin::kIteratorPrototypeGetConstructor:
     case Builtin::kIteratorPrototypeGetToStringTag:
     case Builtin::kIteratorPrototypeMap:
+    case Builtin::kIteratorPrototypeReduce:
+    case Builtin::kIteratorPrototypeSome:
     case Builtin::kIteratorPrototypeTake:
+    case Builtin::kIteratorPrototypeToArray:
     // RegExp builtins.
     case Builtin::kRegExpCapture1Getter:
     case Builtin::kRegExpCapture2Getter:

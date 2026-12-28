@@ -1,0 +1,25 @@
+Tests side-effect-free consuming Iterator.prototype helpers.
+
+Running test: testConsumingHelpersOnTemporary
+arr.values().toArray(): [1,2,3,4]
+arr.values().every(function(x) { return x > 0; }): true
+arr.values().every(function(x) { return x < 3; }): false
+arr.values().find(function(x) { return x > 2; }): 3
+arr.values().find(function(x) { return x > 9; }): undefined
+arr.values().forEach(function(x) {}): undefined
+arr.values().reduce(function(a, b) { return a + b; }, 0): 10
+arr.values().reduce(function(a, b) { return a + b; }): 10
+arr.values().some(function(x) { return x === 3; }): true
+arr.values().some(function(x) { return x === 9; }): false
+
+Running test: testSideEffectsRejected
+existingIter.toArray(): THREW EvalError
+existingIter.forEach(function(x) {}): THREW EvalError
+Iterator.prototype.toArray.call(badIter): THREW EvalError
+arr.values().forEach(function(x) { sideEffect++; }): THREW EvalError
+Iterator.prototype.some.call(makeEarlyExitBadReturn(), function(x) { return x === 1; }): THREW EvalError
+Iterator.prototype.every.call(makeEarlyExitBadReturn(), function(x) { return x > 1; }): THREW EvalError
+Iterator.prototype.find.call(makeEarlyExitBadReturn(), function(x) { return x === 2; }): THREW EvalError
+Iterator.prototype.forEach.call(badIter, 123): THREW EvalError
+Iterator.prototype.reduce.call(badIter, 123): THREW EvalError
+sideEffect: 0
