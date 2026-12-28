@@ -972,6 +972,15 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kFunctionPrototypeLegacyCallerSetter:
     // Error builtins.
     case Builtin::kErrorConstructor:
+    // CallSite builtins.
+    case Builtin::kCallSitePrototypeGetColumnNumber:
+    case Builtin::kCallSitePrototypeGetEnclosingColumnNumber:
+    case Builtin::kCallSitePrototypeGetEnclosingLineNumber:
+    case Builtin::kCallSitePrototypeGetFileName:
+    case Builtin::kCallSitePrototypeGetLineNumber:
+    case Builtin::kCallSitePrototypeGetPosition:
+    case Builtin::kCallSitePrototypeGetScriptHash:
+    case Builtin::kCallSitePrototypeGetScriptNameOrSourceURL:
     // Iterator builtins.
     case Builtin::kIteratorPrototypeGetConstructor:
     case Builtin::kIteratorPrototypeGetToStringTag:

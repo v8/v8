@@ -1,0 +1,24 @@
+Tests side-effect-free CallSite location and script getters.
+
+Running test: testCallSiteLocation
+typeof normalSite.getColumnNumber() === "number": true
+typeof normalSite.getEnclosingColumnNumber() === "number": true
+typeof normalSite.getEnclosingLineNumber() === "number": true
+normalSite.getFileName(): "callsite-test.js"
+typeof normalSite.getLineNumber() === "number": true
+typeof normalSite.getPosition() === "number": true
+typeof normalSite.getScriptHash() === "string": true
+normalSite.getScriptNameOrSourceURL(): "callsite-test.js"
+evalSite.getFileName(): ok
+typeof evalSite.getLineNumber() === "number": true
+typeof evalSite.getColumnNumber() === "number": true
+
+Running test: testNonCallSiteReceivers
+csProto.getColumnNumber.call({}): THREW TypeError
+csProto.getEnclosingColumnNumber.call({}): THREW TypeError
+csProto.getEnclosingLineNumber.call({}): THREW TypeError
+csProto.getFileName.call({}): THREW TypeError
+csProto.getLineNumber.call({}): THREW TypeError
+csProto.getPosition.call({}): THREW TypeError
+csProto.getScriptHash.call({}): THREW TypeError
+csProto.getScriptNameOrSourceURL.call(null): THREW TypeError
