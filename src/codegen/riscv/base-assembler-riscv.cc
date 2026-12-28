@@ -381,7 +381,10 @@ void AssemblerRiscvBase::GenInstrCB(uint8_t funct3, BaseOpcode opcode,
 void AssemblerRiscvBase::GenInstrCBA(uint8_t funct3, uint8_t funct2,
                                      BaseOpcode opcode, Register rs1,
                                      int8_t imm6) {
-  DCHECK(is_uint3(funct3) && is_uint2(funct2) && is_int6(imm6));
+  // imm6 is signed for c.andi, but c.srai/c.srli pass an unsigned shamt that
+  // may be up to 63; accept the full encodable 6-bit range.
+  DCHECK(is_uint3(funct3) && is_uint2(funct2) &&
+         (is_int6(imm6) || is_uint6(imm6)));
   ShortInstr instr = opcode | ((imm6 & 0x1f) << 2) | ((imm6 & 0x20) << 7) |
                      ((rs1.code() & 0x7) << kRvcRs1sShift) |
                      (funct3 << kRvcFunct3Shift) | (funct2 << 10);

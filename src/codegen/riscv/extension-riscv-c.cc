@@ -239,12 +239,16 @@ void AssemblerRISCVC::c_beqz(Register rs1, int16_t imm9) {
 }
 
 void AssemblerRISCVC::c_srli(Register rs1, int8_t shamt6) {
-  DCHECK(((rs1.code() & 0b11000) == 0b01000) && is_int6(shamt6));
+  // c.srli takes a 6-bit unsigned shamt (1..63).
+  DCHECK(((rs1.code() & 0b11000) == 0b01000) && shamt6 != 0 &&
+         is_uint6(shamt6));
   GenInstrCBA(0b100, 0b00, C1, rs1, shamt6);
 }
 
 void AssemblerRISCVC::c_srai(Register rs1, int8_t shamt6) {
-  DCHECK(((rs1.code() & 0b11000) == 0b01000) && is_int6(shamt6));
+  // c.srai takes a 6-bit unsigned shamt (1..63).
+  DCHECK(((rs1.code() & 0b11000) == 0b01000) && shamt6 != 0 &&
+         is_uint6(shamt6));
   GenInstrCBA(0b100, 0b01, C1, rs1, shamt6);
 }
 

@@ -1639,7 +1639,10 @@ void MacroAssembler::Sra64(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
     sra(rd, rs, rt.rm());
   } else if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-             IsRvcReg(rd) && is_int6(rt.immediate())) {
+             IsRvcReg(rd) && rt.immediate() != 0 && is_uint6(rt.immediate()) &&
+             !MustUseReg(rt.rmode())) {
+    // RV64 c.srai takes a 6-bit unsigned shamt (1..63); is_int6 would wrongly
+    // exclude 32..63. Never compress a reloc-tracked (patchable) instruction.
     uint8_t shamt = static_cast<uint8_t>(rt.immediate());
     c_srai(rd, shamt);
   } else {
@@ -1656,7 +1659,10 @@ void MacroAssembler::Srl64(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
     srl(rd, rs, rt.rm());
   } else if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-             IsRvcReg(rd) && is_int6(rt.immediate())) {
+             IsRvcReg(rd) && rt.immediate() != 0 && is_uint6(rt.immediate()) &&
+             !MustUseReg(rt.rmode())) {
+    // RV64 c.srli takes a 6-bit unsigned shamt (1..63); is_int6 would wrongly
+    // exclude 32..63. Never compress a reloc-tracked (patchable) instruction.
     uint8_t shamt = static_cast<uint8_t>(rt.immediate());
     c_srli(rd, shamt);
   } else {
