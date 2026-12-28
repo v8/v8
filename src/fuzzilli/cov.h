@@ -27,6 +27,18 @@ inline bool cov_is_edge_set(const uint8_t* edges, uint32_t index) {
 }
 
 void fuzzilli_cov_enable();
+#ifdef USE_CHROMIUM_FUZZILLI
+// Enables or disables recording coverage edges into the shared memory bitmap.
+// Used by Chromium's Fuzzilli driver and harness to exclude startup,
+// between-execution, and harness-setup edges. Relies on multi-DSO mode not
+// zeroing guards, so edges hit while recording is disabled are still recorded
+// when hit again while enabled.
+void sanitizer_cov_set_recording(bool enabled);
+// Clears the coverage bitmap in shared memory (preserving `num_edges`).
+// Intended to drop startup edges before the REPRL handshake, while recording
+// is disabled.
+void sanitizer_cov_clear_bitmap();
+#endif  // USE_CHROMIUM_FUZZILLI
 void sanitizer_cov_reset_edgeguards();
 // Only does something when built with -fsanitize-coverage=inline-bool-flag:
 // transfers the edge flags set since the last call into the coverage bitmap

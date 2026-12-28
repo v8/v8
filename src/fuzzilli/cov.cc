@@ -16,6 +16,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
 #include <iterator>
 
 #include "src/base/platform/memory.h"
@@ -47,6 +49,12 @@ namespace {
 // Number of registered inline-bool-flag regions, see
 // __sanitizer_cov_bool_flag_init.
 size_t num_bool_flag_regions = 0;
+
+#ifdef USE_CHROMIUM_FUZZILLI
+// Whether coverage callbacks write into `shmem->edges`; see
+// sanitizer_cov_set_recording().
+std::atomic<bool> cov_recording{true};
+#endif
 }  // namespace
 
 // We support two modes:
@@ -100,6 +108,23 @@ __attribute__((visibility("default"))) void fuzzilli_cov_enable() {
   // This function exists solely to force the linker to include this object
   // file.
 }
+
+#ifdef USE_CHROMIUM_FUZZILLI
+__attribute__((visibility("default"), no_sanitize("coverage"))) void
+sanitizer_cov_set_recording(bool enabled) {
+  cov_recording.store(enabled, std::memory_order_seq_cst);
+}
+
+__attribute__((visibility("default"), no_sanitize("coverage"))) void
+sanitizer_cov_clear_bitmap() {
+  if (!shmem) return;
+  // Edges are 1-indexed (1..num_edges), so cov_set_edge only writes bytes
+  // 0..num_edges / 8.
+  const size_t bitmap_size = std::min<size_t>(
+      shmem->num_edges / 8 + 1, SHM_SIZE - offsetof(shmem_data, edges));
+  memset(shmem->edges, 0, bitmap_size);
+}
+#endif  // USE_CHROMIUM_FUZZILLI
 
 // This runs after every REPRL execution and touches every guard, so it must
 // not be instrumented itself: otherwise every loop iteration would invoke the
@@ -483,9 +508,12 @@ __sanitizer_cov_trace_pc_guard(uint32_t* guard) {
   uint32_t old_pkru = GrantDefaultPkeyAccessIfNecessary();
 #endif  // V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
 
+#ifdef USE_CHROMIUM_FUZZILLI
+  if (cov_recording.load(std::memory_order_relaxed)) {
+    cov_set_edge(shmem->edges, index);
+  }
+#else
   cov_set_edge(shmem->edges, index);
-
-#ifndef USE_CHROMIUM_FUZZILLI
   // This is a hot path, so use a macro instead of an if statement.
   *guard = 0;
 #endif
