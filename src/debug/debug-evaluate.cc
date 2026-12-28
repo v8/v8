@@ -708,6 +708,9 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kArrayBufferIsView:
     case Builtin::kArrayBufferPrototypeSlice:
     case Builtin::kReturnReceiver:
+    // Atomics builtins.
+    case Builtin::kAtomicsIsLockFree:
+    case Builtin::kAtomicsLoad:
     // DataView builtins.
     case Builtin::kDataViewConstructor:
     case Builtin::kDataViewPrototypeGetBuffer:
@@ -732,6 +735,7 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kDateConstructor:
     case Builtin::kDateNow:
     case Builtin::kDateParse:
+    case Builtin::kDateUTC:
     case Builtin::kDatePrototypeGetDate:
     case Builtin::kDatePrototypeGetDay:
     case Builtin::kDatePrototypeGetFullYear:
@@ -840,6 +844,7 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kBigIntAsIntN:
     case Builtin::kBigIntAsUintN:
     case Builtin::kBigIntPrototypeToString:
+    case Builtin::kBigIntPrototypeToLocaleString:
     case Builtin::kBigIntPrototypeValueOf:
     // Set builtins.
     case Builtin::kSetConstructor:
@@ -873,6 +878,7 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kStringPrototypeIndexOf:
     case Builtin::kStringPrototypeIsWellFormed:
     case Builtin::kStringPrototypeItalics:
+    case Builtin::kStringPrototypeIterator:
     case Builtin::kStringPrototypeLastIndexOf:
     case Builtin::kStringPrototypeLink:
     case Builtin::kStringPrototypeMatch:
@@ -915,15 +921,19 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kStringPrototypeTrimStart:
     case Builtin::kStringPrototypeValueOf:
     case Builtin::kStringToNumber:
+    case Builtin::kStringRaw:
     case Builtin::kStringSubstring:
     // Symbol builtins.
     case Builtin::kSymbolConstructor:
     case Builtin::kSymbolKeyFor:
+    case Builtin::kSymbolPrototypeDescriptionGetter:
     case Builtin::kSymbolPrototypeToString:
     case Builtin::kSymbolPrototypeValueOf:
     case Builtin::kSymbolPrototypeToPrimitive:
     // JSON builtins.
+    case Builtin::kJsonIsRawJson:
     case Builtin::kJsonParse:
+    case Builtin::kJsonRawJson:
     case Builtin::kJsonStringify:
     // Global function builtins.
     case Builtin::kGlobalDecodeURI:

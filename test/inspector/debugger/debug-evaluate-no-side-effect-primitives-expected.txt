@@ -1,0 +1,65 @@
+Tests side-effect-free primitive and utility builtins.
+
+Running test: testDateUTC
+Date.UTC(2026, 0, 2, 3, 4, 5, 6): 1767323045006
+Date.UTC(2026): 1767225600000
+Date.UTC(99, 0, 1): 915148800000
+Date.UTC(): undefined
+Date.UTC(NaN): undefined
+Date.UTC(1e9, 0, 1): undefined
+Date.UTC(badNumber): THREW EvalError
+
+Running test: testBigIntToLocaleString
+typeof (1234n).toLocaleString() === "string": true
+BigInt.prototype.toLocaleString.call(123): THREW TypeError
+
+Running test: testSymbolDescription
+sym.description: "desc"
+emptySym.description: undefined
+Object.getOwnPropertyDescriptor(Symbol.prototype, "description").get.call(1): THREW TypeError
+
+Running test: testString
+String.raw({raw: ["a\\nb", ""]}, 1): "a\\nb1"
+String.raw({raw: ["a", "b"]}, 2): "a2b"
+String.raw({raw: []}): ""
+String.raw({raw: ["only"]}): "only"
+String.raw({raw: ["a", "b", "c"]}, 1): "a1bc"
+String.raw(null): THREW TypeError
+String.raw(badRaw): THREW EvalError
+String.raw(badRawLen): THREW EvalError
+String.raw(badRawElem): THREW EvalError
+String.raw({raw: ["a", "b"]}, badString): THREW EvalError
+"abc"[Symbol.iterator](): ok
+String.prototype[Symbol.iterator].call(null): THREW TypeError
+
+Running test: testJsonRaw
+JSON.isRawJSON(rawJson): true
+JSON.isRawJSON(42): false
+JSON.isRawJSON(null): false
+JSON.isRawJSON({}): false
+JSON.isRawJSON(JSON.rawJSON("123")): true
+JSON.rawJSON("123").rawJSON: "123"
+JSON.rawJSON('"\\u03b1"').rawJSON: "\"\\u03b1\""
+JSON.rawJSON('"\u03b1"').rawJSON: "\"α\""
+JSON.rawJSON("invalid"): THREW SyntaxError
+JSON.rawJSON("\u03b1"): THREW SyntaxError
+JSON.rawJSON("{}"): THREW SyntaxError
+JSON.rawJSON("[]"): THREW SyntaxError
+JSON.rawJSON(undefined): THREW SyntaxError
+JSON.rawJSON(badString): THREW EvalError
+
+Running test: testAtomics
+Atomics.isLockFree(4): true
+Atomics.isLockFree(1): true
+Atomics.isLockFree(2): true
+Atomics.isLockFree(3): false
+Atomics.isLockFree(badNumber): THREW EvalError
+Atomics.load(i32, 0): 123
+Atomics.load(onHeapI32, 1): 8
+Atomics.load(i32, -1): THREW RangeError
+Atomics.load({}, 0): THREW TypeError
+Atomics.load(i32, badNumber): THREW EvalError
+Atomics.store(i32, 0, 1): THREW EvalError
+
+Running test: testNoSideEffects
+sideEffect: 0
