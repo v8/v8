@@ -2183,6 +2183,7 @@ void MacroAssembler::LoadIsolateField(Register dst, IsolateFieldId id) {
 }
 
 void MacroAssembler::MultiPush(RegList regs) {
+  if (regs.is_empty()) return;
   int16_t num_to_push = regs.Count();
   int16_t stack_offset = num_to_push * kSystemPointerSize;
 
@@ -2244,6 +2245,7 @@ void MacroAssembler::MultiPush(RegList regs1, RegList regs2, RegList regs3) {
 }
 
 void MacroAssembler::MultiPop(RegList regs) {
+  if (regs.is_empty()) return;
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < kNumRegisters; i++) {
@@ -2302,6 +2304,7 @@ void MacroAssembler::MultiPop(RegList regs1, RegList regs2, RegList regs3) {
 }
 
 void MacroAssembler::MultiPushFPU(DoubleRegList regs) {
+  if (regs.is_empty()) return;
   int16_t num_to_push = regs.Count();
   int16_t stack_offset = num_to_push * kDoubleSize;
 
@@ -2315,6 +2318,7 @@ void MacroAssembler::MultiPushFPU(DoubleRegList regs) {
 }
 
 void MacroAssembler::MultiPopFPU(DoubleRegList regs) {
+  if (regs.is_empty()) return;
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < kNumRegisters; i++) {
@@ -2327,6 +2331,7 @@ void MacroAssembler::MultiPopFPU(DoubleRegList regs) {
 }
 
 void MacroAssembler::MultiPushLSX(DoubleRegList regs) {
+  if (regs.is_empty()) return;
   int16_t num_to_push = regs.Count();
   int16_t stack_offset = num_to_push * kSimd128Size;
 
@@ -2340,6 +2345,7 @@ void MacroAssembler::MultiPushLSX(DoubleRegList regs) {
 }
 
 void MacroAssembler::MultiPopLSX(DoubleRegList regs) {
+  if (regs.is_empty()) return;
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < kNumRegisters; i++) {
@@ -2355,6 +2361,7 @@ void MacroAssembler::MultiPopLSX(DoubleRegList regs) {
 // stack slot and steps the stack pointer by a "wide stride" of 16 bytes
 // per register, leaving the remaining 64 bits of each slot uninitialized.
 void MacroAssembler::MultiPushFPUWideStride(DoubleRegList regs) {
+  if (regs.is_empty()) return;
   int16_t num_to_push = regs.Count();
   int16_t stack_offset = num_to_push * kSimd128Size;
 
@@ -2368,6 +2375,7 @@ void MacroAssembler::MultiPushFPUWideStride(DoubleRegList regs) {
 }
 
 void MacroAssembler::MultiPopFPUWideStride(DoubleRegList regs) {
+  if (regs.is_empty()) return;
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < kNumRegisters; i++) {
@@ -5636,7 +5644,8 @@ void MacroAssembler::AssertSignExtended(Register int32_register) {
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
   slli_w(scratch, int32_register, 0);
-  Check(eq, AbortReason::kUint32IsNotAInt32, scratch, Operand(zero_reg));
+  Check(eq, AbortReason::k32BitValueInRegisterIsNotSignExtended, scratch,
+        Operand(int32_register));
 }
 
 void MacroAssembler::AssertMap(Register object) {
