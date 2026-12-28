@@ -1,0 +1,21 @@
+Tests side-effect-free Iterator.from and lazy Iterator.prototype helpers.
+
+Running test: testIteratorFromAndLazyHelpers
+Iterator.from(arr): ok
+Iterator.from({next: function() { return {done: true}; }}): ok
+arr.values().map(function(x) { return x * 2; }): ok
+arr.values().filter(function(x) { return x > 1; }): ok
+arr.values().take(2): ok
+arr.values().drop(1): ok
+arr.values().flatMap(function(x) { return [x]; }): ok
+
+Running test: testSideEffectsRejected
+Iterator.from(badProtoProxy): THREW EvalError
+Iterator.from(null): THREW TypeError
+Iterator.prototype.drop.call(badIter, badLimit): THREW EvalError
+Iterator.prototype.take.call(badIter, sideEffectLimit): THREW EvalError
+Iterator.prototype.drop.call(badIter, sideEffectLimit): THREW EvalError
+Iterator.prototype.map.call(badIter, 123): THREW EvalError
+Iterator.prototype.filter.call(badIter, 123): THREW EvalError
+Iterator.prototype.flatMap.call(badIter, 123): THREW EvalError
+sideEffect: 0
