@@ -820,12 +820,19 @@ void MacroAssembler::StoreSandboxedPointerField(
 
 void MacroAssembler::Add32(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
-    if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-        IsRvcReg(rd) && IsRvcReg(rt.rm())) {
-      c_addw(rd, rt.rm());
-    } else {
-      addw(rd, rs, rt.rm());
+    // Add is commutative: either source may equal rd.
+    if (CpuFeatures::IsSupported(RVC) && IsRvcReg(rd)) {
+      if (rd == rs && IsRvcReg(rt.rm())) {
+        c_addw(rd, rt.rm());
+        return;
+      }
+      if (rd == rt.rm() && IsRvcReg(rs)) {
+        c_addw(rd, rs);
+        return;
+      }
     }
+    addw(rd, rs, rt.rm());
+    return;
   } else {
     if (CpuFeatures::IsSupported(RVC) && is_int6(rt.immediate()) &&
         (rd.code() == rs.code()) && (rd != zero_reg) &&
@@ -946,12 +953,20 @@ void MacroAssembler::Sub64(Register rd, Register rs, const Operand& rt) {
 
 void MacroAssembler::Add64(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
-    if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-        (rt.rm() != zero_reg) && (rs != zero_reg)) {
-      c_add(rd, rt.rm());
-    } else {
-      add(rd, rs, rt.rm());
+    // Add is commutative: either source may equal rd (c.add needs non-zero).
+    if (CpuFeatures::IsSupported(RVC) && (rs != zero_reg) &&
+        (rt.rm() != zero_reg)) {
+      if (rd == rs) {
+        c_add(rd, rt.rm());
+        return;
+      }
+      if (rd == rt.rm()) {
+        c_add(rd, rs);
+        return;
+      }
     }
+    add(rd, rs, rt.rm());
+    return;
   } else {
     if (CpuFeatures::IsSupported(RVC) && is_int6(rt.immediate()) &&
         (rd.code() == rs.code()) && (rd != zero_reg) && (rt.immediate() != 0) &&
@@ -1161,12 +1176,20 @@ void MacroAssembler::AddWord(Register rd, Register rs, const Operand& rt) {
 
 void MacroAssembler::Add32(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
-    if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-        (rt.rm() != zero_reg) && (rs != zero_reg)) {
-      c_add(rd, rt.rm());
-    } else {
-      add(rd, rs, rt.rm());
+    // Add is commutative: either source may equal rd (c.add needs non-zero).
+    if (CpuFeatures::IsSupported(RVC) && (rs != zero_reg) &&
+        (rt.rm() != zero_reg)) {
+      if (rd == rs) {
+        c_add(rd, rt.rm());
+        return;
+      }
+      if (rd == rt.rm()) {
+        c_add(rd, rs);
+        return;
+      }
     }
+    add(rd, rs, rt.rm());
+    return;
   } else {
     if (CpuFeatures::IsSupported(RVC) && is_int6(rt.immediate()) &&
         (rd.code() == rs.code()) && (rd != zero_reg) && (rt.immediate() != 0) &&
@@ -1344,12 +1367,19 @@ void MacroAssembler::Divu(Register res, Register rs, const Operand& rt) {
 
 void MacroAssembler::And(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
-    if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-        IsRvcReg(rd) && IsRvcReg(rt.rm())) {
-      c_and(rd, rt.rm());
-    } else {
-      and_(rd, rs, rt.rm());
+    // And is commutative: either source may equal rd.
+    if (CpuFeatures::IsSupported(RVC) && IsRvcReg(rd)) {
+      if (rd == rs && IsRvcReg(rt.rm())) {
+        c_and(rd, rt.rm());
+        return;
+      }
+      if (rd == rt.rm() && IsRvcReg(rs)) {
+        c_and(rd, rs);
+        return;
+      }
     }
+    and_(rd, rs, rt.rm());
+    return;
   } else {
     if (CpuFeatures::IsSupported(RVC) && is_int6(rt.immediate()) &&
         !MustUseReg(rt.rmode()) && (rd.code() == rs.code()) && IsRvcReg(rd)) {
@@ -1368,12 +1398,19 @@ void MacroAssembler::And(Register rd, Register rs, const Operand& rt) {
 
 void MacroAssembler::Or(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
-    if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-        IsRvcReg(rd) && IsRvcReg(rt.rm())) {
-      c_or(rd, rt.rm());
-    } else {
-      or_(rd, rs, rt.rm());
+    // Or is commutative: either source may equal rd.
+    if (CpuFeatures::IsSupported(RVC) && IsRvcReg(rd)) {
+      if (rd == rs && IsRvcReg(rt.rm())) {
+        c_or(rd, rt.rm());
+        return;
+      }
+      if (rd == rt.rm() && IsRvcReg(rs)) {
+        c_or(rd, rs);
+        return;
+      }
     }
+    or_(rd, rs, rt.rm());
+    return;
   } else {
     if (is_int12(rt.immediate()) && !MustUseReg(rt.rmode())) {
       ori(rd, rs, static_cast<int32_t>(rt.immediate()));
@@ -1389,12 +1426,19 @@ void MacroAssembler::Or(Register rd, Register rs, const Operand& rt) {
 
 void MacroAssembler::Xor(Register rd, Register rs, const Operand& rt) {
   if (rt.is_reg()) {
-    if (CpuFeatures::IsSupported(RVC) && (rd.code() == rs.code()) &&
-        IsRvcReg(rd) && IsRvcReg(rt.rm())) {
-      c_xor(rd, rt.rm());
-    } else {
-      xor_(rd, rs, rt.rm());
+    // Xor is commutative: either source may equal rd.
+    if (CpuFeatures::IsSupported(RVC) && IsRvcReg(rd)) {
+      if (rd == rs && IsRvcReg(rt.rm())) {
+        c_xor(rd, rt.rm());
+        return;
+      }
+      if (rd == rt.rm() && IsRvcReg(rs)) {
+        c_xor(rd, rs);
+        return;
+      }
     }
+    xor_(rd, rs, rt.rm());
+    return;
   } else {
     if (is_int12(rt.immediate()) && !MustUseReg(rt.rmode())) {
       xori(rd, rs, static_cast<int32_t>(rt.immediate()));
