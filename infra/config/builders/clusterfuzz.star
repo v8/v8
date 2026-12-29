@@ -24,17 +24,18 @@ def clusterfuzz_builder(properties = None, barrier = BARRIER.TREE_CLOSER, defaul
         **kwargs
     )
 
-def redline_builder(name, archive_path, clobber = False):
+def redline_builder(name, archive_path):
     properties = {
         "builder_group": "client.v8.clusterfuzz",
         "clusterfuzz_archive": {
             "archive_path": archive_path,
+            # All Redline variants (including non-ASan dcheck, TSAN, and UBSan)
+            # intentionally share the v8-asan bucket so the Redline fleet pulls
+            # every d8 archive from one GCS bucket.
             "bucket": "v8-asan",
         },
         "default_targets": ["d8"],
     }
-    if clobber:
-        properties["clobber"] = True
     return v8_builder(
         name = name,
         bucket = "ci.experimental",
@@ -246,7 +247,6 @@ in_category(
     redline_builder(
         name = "V8 Clusterfuzz Linux64 ASAN redline - dcheck builder",
         archive_path = "linux-release/d8-asan-redline-dcheck-linux-release-v8-component",
-        clobber = True,
     ),
     redline_builder(
         name = "V8 Clusterfuzz Linux64 redline - slow dchecks builder",
@@ -263,6 +263,14 @@ in_category(
     redline_builder(
         name = "V8 Clusterfuzz Linux64 redline - counters builder",
         archive_path = "linux-release/d8-redline-counters-linux-release-v8-component",
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 TSAN redline - release builder",
+        archive_path = "linux-release/d8-tsan-redline-linux-release-v8-component",
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 UBSan redline - release builder",
+        archive_path = "linux-release/d8-ubsan-redline-linux-release-v8-component",
     ),
 )
 

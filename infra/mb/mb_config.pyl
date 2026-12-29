@@ -212,6 +212,10 @@
           'release_simulate_arm64_redline_dcheck',
       'V8 Clusterfuzz Linux64 redline - counters builder':
           'release_x64_redline_counters',
+      'V8 Clusterfuzz Linux64 TSAN redline - release builder':
+          'release_x64_tsan_redline',
+      'V8 Clusterfuzz Linux64 UBSan redline - release builder':
+          'release_x64_ubsan_redline',
     },
     'client.v8.perf' : {
       # Android Arm
@@ -703,6 +707,8 @@
       'release_bot', 'x64', 'tsan', 'disable_concurrent_marking'],
     'release_x64_tsan_minimal_symbols': [
       'release_bot', 'x64', 'tsan', 'minimal_symbols'],
+    'release_x64_tsan_redline': [
+      'redline_release', 'x64', 'tsan', 'inline_bool_flag'],
     'release_x64_tsan_undefined_double': [
       'release_bot', 'x64', 'tsan', 'v8_enable_undefined_double'],
     'release_x64_ubsan': [
@@ -711,6 +717,8 @@
       'release_bot', 'x64', 'ubsan', 'minimal_symbols'],
     'release_x64_ubsan_recover_undefined_double': [
       'release_bot', 'x64', 'ubsan_recover', 'v8_enable_undefined_double'],
+    'release_x64_ubsan_redline': [
+      'redline_release', 'x64', 'ubsan', 'inline_bool_flag'],
     'release_x64_shared_verify_heap': [
       'release_bot', 'x64', 'shared', 'v8_verify_heap'],
     'release_x64_verify_builtins': [
@@ -1015,10 +1023,13 @@
     },
 
     'redline_dcheck': {
+      'mixins': ['redline_release', 'dcheck_always_on', 'v8_verify_heap'],
+    },
+
+    'redline_release': {
       'mixins': [
-        'release_bot_remoteexec', 'dcheck_always_on', 'minimal_symbols',
-        'backtrace', 'v8_verify_heap', 'v8_enable_builtins_profiling',
-        'v8_enable_redline',
+        'release_bot_remoteexec', 'minimal_symbols', 'backtrace',
+        'v8_enable_builtins_profiling', 'v8_enable_redline',
       ],
     },
 
