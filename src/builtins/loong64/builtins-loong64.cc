@@ -3818,6 +3818,10 @@ void Builtins::Generate_WasmFXResume(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
   Register target_stack = WasmFXResumeDescriptor::GetRegisterParameter(0);
   Register arg_buffer = WasmFXResumeDescriptor::GetRegisterParameter(1);
+  // GetContinuationResumeDescriptor and WasmFXSuspend/WasmFXSwitch expect
+  // arg_buffer in kReturnRegister0.
+  static_assert(WasmFXResumeDescriptor::GetRegisterParameter(1) ==
+                kReturnRegister0);
   Register effect_handlers = WasmFXResumeDescriptor::GetRegisterParameter(2);
   Label return_;
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
@@ -3971,7 +3975,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   LoadJumpBuffer(masm, target_stack, true, a4);
   __ Trap();
   __ bind(&resume);
-  __ Move(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
+  // arg_buffer is already in kReturnRegister0.
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   static_assert(WasmFXSuspendDescriptor::GetStackParameterCount() == 0);
   __ Ret();
@@ -4025,7 +4029,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   Register target_stack = WasmFXResumeDescriptor::GetRegisterParameter(0);
   __ Move(target_stack, kReturnRegister0);
 
-  Register arg_buffer = WasmFXResumeDescriptor::GetRegisterParameter(1);
+  Register arg_buffer = kReturnRegister0;
   __ Pop(arg_buffer);  // Retrieve saved arg_buffer to set up resume of target
                        // stack.
   __ Drop(1);          // Drop saved context.
@@ -4034,7 +4038,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   LoadJumpBuffer(masm, target_stack, true, scratch);
   __ Trap();
   __ bind(&resume);
-  __ Move(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
+  // arg_buffer is already in kReturnRegister0.
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   __ Drop(WasmFXSwitchDescriptor::GetStackParameterCount());
   __ Ret();
