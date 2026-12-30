@@ -21,17 +21,22 @@
 #include "include/v8-local-handle.h"
 #include "include/v8-locker.h"
 #include "include/v8-object.h"
+#include "include/v8-template.h"
 #include "include/v8-traced-handle.h"
 #include "src/api/api-inl.h"
 #include "src/base/platform/semaphore.h"
+#include "src/base/synchronization-point-support.h"
 #include "src/common/globals.h"
 #include "src/flags/flags.h"
+#include "src/heap/concurrent-marking.h"
 #include "src/heap/cppgc-internal/heap-object-header.h"
 #include "src/heap/cppgc-internal/heap-page.h"
 #include "src/heap/cppgc-internal/sweeper.h"
 #include "src/heap/cppgc-js/cpp-heap.h"
 #include "src/heap/gc-tracer-inl.h"
 #include "src/heap/heap-controller.h"
+#include "src/heap/marking-barrier.h"
+#include "src/heap/safepoint.h"
 #include "src/objects/objects-inl.h"
 #include "test/unittests/heap/cppgc-js/unified-heap-utils.h"
 #include "test/unittests/heap/heap-utils.h"
@@ -1033,5 +1038,98 @@ TEST_F(UnifiedHeapTest,
   stop.store(true, std::memory_order_relaxed);
   mutator.join();
 }
+
+#if defined(V8_COMPRESS_POINTERS) && defined(V8_ENABLE_TEST_ONLY_SYNC_POINTS)
+TEST_F(UnifiedHeapTest, ClearCppHeapPointerFieldDuringConcurrentMarking) {
+  if (!v8_flags.incremental_marking || !v8_flags.concurrent_marking ||
+      (v8_flags.single_threaded_gc_in_background &&
+       heap()->isolate()->EfficiencyModeEnabled())) {
+    return;
+  }
+
+  static constexpr base::TimeDelta kTimeout = base::TimeDelta::FromSeconds(10);
+  static constexpr std::string_view kSyncPoint =
+      "VisitCppHeapPointer_AfterLoadHandle";
+
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+
+  cppgc::Persistent<Wrappable> wrappable(
+      cppgc::MakeGarbageCollected<Wrappable>(allocation_handle()));
+
+  v8::Local<v8::ObjectTemplate> templ = v8::ObjectTemplate::New(isolate);
+  templ->SetInternalFieldCount(1);
+
+  v8::Global<v8::Object> holder;
+  v8::Global<v8::Object> weak_obj;
+  v8::Local<v8::Value> zero = v8::Integer::New(isolate, 0);
+  {
+    v8::HandleScope inner_scope(isolate);
+    v8::Local<v8::Object> h = templ->NewInstance(context).ToLocalChecked();
+    v8::Local<v8::Object> obj = templ->NewInstance(context).ToLocalChecked();
+    h->SetInternalField(0, obj);
+    holder.Reset(isolate, h);
+    weak_obj.Reset(isolate, obj);
+    weak_obj.SetWeak();
+  }
+
+  auto* sync_points = base::SynchronizationPointSupport::Get();
+
+  // Test both clearing (H1 -> null) and clearing followed by re-populating
+  // (H1 -> null -> H2) while the concurrent marker is paused between loading
+  // the handle and calling CppHeapPointerTable::Mark().
+  for (bool repopulate : {false, true}) {
+    if (heap()->incremental_marking()->IsMarking()) {
+      CollectGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+    }
+
+    {
+      v8::HandleScope inner_scope(isolate);
+      weak_obj.Get(isolate)->SetPointerInInternalField(0, wrappable.Get(),
+                                                       kTagForTesting);
+      // Detach weak_obj from holder so StartIncrementalMarking +
+      // JoinJobForTesting() marks all other objects (including holder) while
+      // leaving weak_obj white.
+      holder.Get(isolate)->SetInternalField(0, zero);
+    }
+
+    heap()->StartIncrementalMarking(GCFlag::kNoFlags,
+                                    GarbageCollectionReason::kTesting);
+    heap()->concurrent_marking()->JoinJobForTesting();
+
+    sync_points->RequestBlockAt(std::string(kSyncPoint), kTimeout);
+
+    // Re-attach weak_obj to the black holder to push only weak_obj onto the
+    // marking worklist and schedule concurrent marking to visit it.
+    {
+      v8::HandleScope inner_scope(isolate);
+      holder.Get(isolate)->SetInternalField(0, weak_obj.Get(isolate));
+    }
+    {
+      SafepointScope safepoint_scope(heap()->isolate(),
+                                     kGlobalSafepointForSharedSpaceIsolate);
+      MarkingBarrier::PublishAll(heap());
+    }
+    heap()->concurrent_marking()->RescheduleJobIfNeeded();
+
+    ASSERT_TRUE(sync_points->WaitUntilBlocked(kSyncPoint, kTimeout));
+
+    {
+      v8::HandleScope inner_scope(isolate);
+      v8::Local<v8::Object> obj = weak_obj.Get(isolate);
+      obj->SetInternalField(0, zero);
+      if (repopulate) {
+        obj->SetPointerInInternalField(0, wrappable.Get(), kTagForTesting);
+      }
+    }
+
+    ASSERT_TRUE(sync_points->Resume(kSyncPoint));
+
+    CollectGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+  }
+}
+#endif  // defined(V8_COMPRESS_POINTERS) &&
+        // defined(V8_ENABLE_TEST_ONLY_SYNC_POINTS)
 
 }  // namespace v8::internal

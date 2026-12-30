@@ -209,17 +209,6 @@ void CppHeapPointerTable::Mark(Space* space, CppHeapPointerHandle handle,
                                Address handle_location) {
   DCHECK(space->BelongsTo(this));
 
-  // The handle_location must always contain the given handle. Except if the
-  // slot is lazily-initialized. In that case, the handle may transition from
-  // the null handle to a valid handle. However, in that case the
-  // newly-allocated entry will already have been marked as alive during
-  // allocation, and so we don't need to do anything here.
-#ifdef DEBUG
-  CppHeapPointerHandle current_handle = base::AsAtomic32::Acquire_Load(
-      reinterpret_cast<CppHeapPointerHandle*>(handle_location));
-  DCHECK(handle == kNullCppHeapPointerHandle || handle == current_handle);
-#endif
-
   // If the handle is null, it doesn't have an EPT entry; no mark is needed.
   if (handle == kNullCppHeapPointerHandle) return;
 

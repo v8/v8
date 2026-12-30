@@ -8,6 +8,7 @@
 #include "src/heap/marking-visitor.h"
 // Include the non-inl header before the rest of the headers.
 
+#include "src/base/synchronization-point-support.h"
 #include "src/common/globals.h"
 #include "src/heap/ephemeron-remembered-set.h"
 #include "src/heap/heap-layout-inl.h"
@@ -293,6 +294,7 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitCppHeapPointer(
   if (handle == kNullExternalPointerHandle) {
     return;
   }
+  SYNCHRONIZATION_POINT_TEST_ONLY("VisitCppHeapPointer_AfterLoadHandle");
   CppHeapPointerTable* table = cpp_heap_pointer_table_;
   CppHeapPointerTable::Space* space = heap_->cpp_heap_pointer_space();
   table->Mark(space, handle, slot.address());
