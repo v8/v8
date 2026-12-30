@@ -799,8 +799,12 @@ DirectHandle<HeapObject> RegExpMacroAssemblerLOONG64::GetCode(
     // (effectively string position -1).
     __ Ld_d(a1, MemOperand(frame_pointer(), kStartIndexOffset));
     __ Sub_d(a0, current_input_offset(), Operand(char_size()));
-    __ slli_d(t1, a1, (mode() == UC16) ? 1 : 0);
-    __ Sub_d(a0, a0, t1);
+    if (mode() == UC16) {
+      __ slli_d(t1, a1, 1);
+      __ Sub_d(a0, a0, t1);
+    } else {
+      __ Sub_d(a0, a0, a1);
+    }
     // Store this value in a local variable, for use when clearing
     // position registers.
     __ St_d(a0, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
