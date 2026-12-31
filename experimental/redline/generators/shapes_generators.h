@@ -28,7 +28,8 @@ struct ShapesGenerator {
 // of these shapes come from Fuzzilli. They make imitations of values, literal
 // factories, number chains, control flow shapes, well-known symbol hooks and
 // iterator chains. These generators are not from Fuzzilli:
-// - ObjectFlow makes object flows in an optimized function.
+// - ObjectFlow makes object flows in an optimized function. Some programs
+//   also compare the objects and give them more than one name.
 // - CalleeInlining calls a callee with captured local variables and little
 //   feedback from a function that the program optimizes.
 // - SharedCallee makes one callee that several callers share, with values of

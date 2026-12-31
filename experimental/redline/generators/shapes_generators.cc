@@ -575,6 +575,50 @@ REDLINE_TUNABLE(kObjectFlowOtherTypesChance,
                 "probability of a last call with objects of other shapes and "
                 "values of other types, to force a deoptimization");
 
+REDLINE_TUNABLE(kObjectFlowIdentityChance,
+                "generators.ObjectFlow.identity_chance", 0.4, 0, 1,
+                "probability that the program also tests the identity of its "
+                "objects and gives them more than one name");
+REDLINE_TUNABLE(kObjectFlowIdentityStepChance,
+                "generators.ObjectFlow.identity_step_chance", 0.5, 0, 1,
+                "probability that a step of such a program is an identity "
+                "step");
+REDLINE_TUNABLE(kObjectFlowLateInlineChance,
+                "generators.ObjectFlow.late_inline_chance", 0.3, 0, 1,
+                "probability that such a program calls %DisableEagerInlining "
+                "for a maker or a helper");
+REDLINE_TUNABLE(kObjectFlowStoredTestChance,
+                "generators.ObjectFlow.stored_test_chance", 0.25, 0, 1,
+                "probability that a variable holds the result of a test before "
+                "the program uses it");
+REDLINE_TUNABLE(kObjectFlowMaxCases, "generators.ObjectFlow.max_cases", 2, 1, 8,
+                "most cases beside the default case in a switch on an object");
+REDLINE_TUNABLE(kObjectFlowMaxTestDepth, "generators.ObjectFlow.max_test_depth",
+                2, 1, 8, "most nested blocks around the code of a test");
+REDLINE_TUNABLE(kObjectFlowElseChance, "generators.ObjectFlow.else_chance", 0.8,
+                0, 1, "probability that a test has an else block");
+REDLINE_TUNABLE(kObjectFlowExitChance, "generators.ObjectFlow.exit_chance", 0.3,
+                0, 1,
+                "probability that one path of a test ends with break, "
+                "continue, return or throw");
+REDLINE_TUNABLE(kObjectFlowNullChance, "generators.ObjectFlow.null_chance", 0.2,
+                0, 1,
+                "probability that an object variable gets null or undefined");
+REDLINE_TUNABLE(kObjectFlowMaxHelpers, "generators.ObjectFlow.max_helpers", 2,
+                0, 8, "most helper functions with 2 object parameters");
+REDLINE_TUNABLE(kObjectFlowMaxHelperSteps,
+                "generators.ObjectFlow.max_helper_steps", 2, 1, 16,
+                "most steps in a helper");
+REDLINE_TUNABLE(kObjectFlowMaxHelperCalls,
+                "generators.ObjectFlow.max_helper_calls", 2, 0, 16,
+                "most calls of a helper before the calls of the function");
+REDLINE_TUNABLE(kObjectFlowMaxSelector, "generators.ObjectFlow.max_selector", 3,
+                1, 64, "largest value of the parameter that selects paths");
+REDLINE_TUNABLE(kObjectFlowMaxWarmSelector,
+                "generators.ObjectFlow.max_warm_selector", 1, 0, 64,
+                "largest value of this parameter before the optimization "
+                "request, so that some paths have no feedback");
+
 // A number literal that is not an integer. V8 keeps such a number as a
 // double.
 Expression* DoubleLiteral(CodeGen& cg) {
@@ -601,6 +645,12 @@ bool IsPlainFieldName(std::string_view name) {
 // different representations. The program calls the function, requests its
 // optimization and calls it again. The compiler can then inline the makers,
 // remove allocations and specialize each field access for the shapes.
+//
+// An identity program also compares its objects, and gives them more names by
+// stores, calls, paths and iterations. A selector parameter chooses the paths,
+// and the warm-up calls run only some of them. A path can let an object escape
+// or deoptimize the function.
+//
 // MapTransitionFocus (template_generators.cc) makes such steps at the top
 // level of a program.
 class ObjectFlow {
@@ -609,6 +659,7 @@ class ObjectFlow {
       : ctx_(ctx), cg_(cg), r_(ctx.rng()), t_(ctx.tree()), out_(out) {}
 
   void Build() {
+    identity_ = r_.Chance(kObjectFlowIdentityChance());
     const int names =
         static_cast<int>(r_.Range(1, kObjectFlowMaxNames.AsInt()));
     while (static_cast<int>(names_.size()) < names) {
@@ -634,6 +685,27 @@ class ObjectFlow {
     }
     DeclareOuterObjects();
     DeclareAccessors();
+    function_ = ctx_.builder.FreshName("f");
+    if (identity_) {
+      shared_ = ctx_.builder.FreshName("g");
+      Push(out_, mk::Let(t_, shared_, Allocation()));
+      ctx_.Declare(shared_, JsType::kObject);
+      // `function get(k) { return k ? g : null; }`
+      outside_ = ctx_.builder.FreshName("get");
+      selector_ = ctx_.builder.FreshName("k");
+      Push(out_, mk::FunctionDecl(
+                     t_, outside_, {selector_},
+                     {mk::Return(t_, mk::Cond(t_, Id(selector_), Id(shared_),
+                                              cg_.Nullish()))}));
+      ctx_.Declare(outside_, JsType::kFunction);
+      PushNative("NeverOptimizeFunction", outside_);
+      // A path can throw, and a store to an alias can remove an object.
+      guard_ = true;
+      const int64_t helpers = r_.Range(0, kObjectFlowMaxHelpers.AsInt());
+      for (int64_t i = 0; i < helpers; i++) {
+        DeclareHelper();
+      }
+    }
     DeclareFunction(local_makers);
     CallFunction();
   }
@@ -659,6 +731,12 @@ class ObjectFlow {
     std::string_view name;
     bool is_object;
     bool is_double;
+  };
+  // A field, an element or a captured variable that holds an object.
+  struct Place {
+    Expression* load;
+    Expression* target;
+    bool is_object;  // false if the place can hold another value
   };
 
   static bool Contains(const std::vector<std::string_view>& list,
@@ -753,7 +831,10 @@ class ObjectFlow {
     if (pick == in_scope.size()) {
       return Literal(FieldNames());
     }
-    const Maker& maker = *in_scope[pick];
+    return MakerCall(*in_scope[pick]);
+  }
+
+  Expression* MakerCall(const Maker& maker) {
     std::vector<Expression*> args;
     for (int i = 0; i < maker.arity; i++) {
       args.push_back(Value(false));
@@ -854,7 +935,7 @@ class ObjectFlow {
       return;
     }
     PushNative("PrepareFunctionForOptimization", callee);
-    if (outline) {
+    if (outline || (identity_ && r_.Chance(kObjectFlowLateInlineChance()))) {
       PushNative("DisableEagerInlining", callee);
     }
   }
@@ -922,7 +1003,6 @@ class ObjectFlow {
   // --- the function ----------------------------------------------------------
 
   void DeclareFunction(int local_makers) {
-    function_ = ctx_.builder.FreshName("f");
     std::vector<std::string_view> names;
     std::vector<JsType> signature;
     const int count =
@@ -936,23 +1016,28 @@ class ObjectFlow {
       signature.push_back(param.is_object ? JsType::kObject : JsType::kNumber);
       params_.push_back(param);
     }
+    parameters_ = objects_;
+    if (identity_) {
+      selector_ = ctx_.builder.FreshName("k");
+      values_.push_back(selector_);
+      names.push_back(selector_);
+      signature.push_back(JsType::kNumber);
+    }
     in_function_ = true;
     Statements body;
     for (int i = 0; i < local_makers; i++) {
       body.push_back(DeclareMaker(MakerKind::kLiteral, /*local=*/true));
     }
-    const int variables = 1 + r_.SmallCount(kObjectFlowMaxObjects.AsInt() - 1);
+    const int variables =
+        (identity_ ? 2 : 1) + r_.SmallCount(kObjectFlowMaxObjects.AsInt() - 1);
     for (int i = 0; i < variables; i++) {
       std::string_view name = ctx_.builder.FreshName("o");
       body.push_back(mk::Let(t_, name, Source(true)));
       objects_.push_back(name);
     }
     const int min_steps = kObjectFlowMinSteps.AsInt();
-    const int steps = static_cast<int>(
-        r_.Range(min_steps, std::max(min_steps, kObjectFlowMaxSteps.AsInt())));
-    for (int i = 0; i < steps; i++) {
-      body.push_back(Step(/*in_block=*/false));
-    }
+    AddSteps(&body, r_.Range(min_steps,
+                             std::max(min_steps, kObjectFlowMaxSteps.AsInt())));
     body.push_back(mk::Return(t_, Result()));
     in_function_ = false;
     objects_.clear();
@@ -1009,13 +1094,18 @@ class ObjectFlow {
   // next field accesses on the variable then see more than one shape.
   Statement* Rebind() {
     std::string_view variable = r_.Pick(objects_);
+    return Stmt(mk::Assign(t_, Id(variable), Another(variable)));
+  }
+
+  // An object for a variable that holds an object.
+  Expression* Another(std::string_view variable) {
     Expression* source = Source(true);
     if (auto* same = source->As<Identifier>();
         same != nullptr && same->name == variable) {
       // The variable holds this object already.
       source = Allocation();
     }
-    return Stmt(mk::Assign(t_, Id(variable), source));
+    return source;
   }
 
   // `let v = value;`. The next steps can use v as a value.
@@ -1057,22 +1147,13 @@ class ObjectFlow {
   // The steps of an if statement or a loop. A variable that a step
   // declares in the block is not in scope after the block.
   Statement* Block() {
-    const size_t outer_values = values_.size();
-    Statements steps;
-    const int count = 1 + r_.SmallCount(kObjectFlowMaxBlockSteps.AsInt() - 1);
-    for (int i = 0; i < count; i++) {
-      steps.push_back(Step(/*in_block=*/true));
-    }
-    values_.resize(outer_values);
-    return mk::Block(t_, std::move(steps));
+    return Nested([&](Statements* steps) { AddSteps(steps, BlockSteps()); });
   }
 
   // `if (v < n) {...} else {...}`. An object variable can hold objects of
   // different shapes after the statement.
   Statement* Branch() {
-    Expression* left = values_.empty() ? Field() : Id(r_.Pick(values_));
-    Expression* test =
-        mk::Binary(t_, CodeGen::RandomComparisonOp(r_), left, NumberValue());
+    Expression* test = Condition();
     Statement* consequent = Block();
     return mk::If(t_, test, consequent, r_.Coin() ? Block() : nullptr);
   }
@@ -1090,6 +1171,10 @@ class ObjectFlow {
   // The result of the function: an object, the sum of two fields or a
   // number.
   Expression* Result() {
+    if (identity_ && r_.Coin()) {
+      return mk::Array(
+          t_, {ObjectTest().condition, Field(), OptionalLoad(Subject())});
+    }
     switch (r_.Index(3)) {
       case 0:
         return Id(r_.Pick(objects_));
@@ -1098,6 +1183,507 @@ class ObjectFlow {
       default:
         return NumberValue();
     }
+  }
+
+  // --- identity --------------------------------------------------------------
+
+  Expression* Num(int64_t value) {
+    return mk::Num(t_, static_cast<double>(value));
+  }
+  Expression* Binary(BinaryOp op, Expression* left, Expression* right) {
+    return mk::Binary(t_, op, left, right);
+  }
+  Statement* Assign(Expression* target, Expression* value) {
+    return Stmt(mk::Assign(t_, target, value));
+  }
+
+  // `let o = value;`. A variable that can hold null is not in objects_.
+  Statement* Bind(std::string_view name, Expression* value, bool is_object) {
+    (is_object ? objects_ : maybes_).push_back(name);
+    return mk::Let(t_, name, value);
+  }
+
+  // Runs `make` for a nested block. The variables of the block are not in
+  // scope after it.
+  template <typename Make>
+  BlockStatement* Nested(Make make) {
+    const size_t sizes[] = {values_.size(), objects_.size(), maybes_.size(),
+                            places_.size()};
+    Statements steps;
+    depth_++;
+    make(&steps);
+    depth_--;
+    values_.resize(sizes[0]);
+    objects_.resize(sizes[1]);
+    maybes_.resize(sizes[2]);
+    places_.resize(sizes[3]);
+    return mk::Block(t_, std::move(steps));
+  }
+
+  // `function h(k, p, q) {...}` with a few steps on the objects p and q. The
+  // first calls run some of the paths only.
+  void DeclareHelper() {
+    const std::string_view name = ctx_.builder.FreshName("h");
+    selector_ = ctx_.builder.FreshName("k");
+    parameters_ = {ctx_.builder.FreshName("p"), ctx_.builder.FreshName("q")};
+    BlockStatement* body = Nested([&](Statements* steps) {
+      values_.push_back(selector_);
+      objects_ = parameters_;
+      AddSteps(steps, r_.Range(1, kObjectFlowMaxHelperSteps.AsInt()));
+      steps->push_back(mk::Return(t_, Result()));
+    });
+    helpers_.push_back(name);
+    Push(out_,
+         mk::FunctionDecl(t_, name, {selector_, parameters_[0], parameters_[1]},
+                          std::move(body->body)));
+    ctx_.Declare(name, JsType::kFunction);
+    ctx_.builder.RecordInfo(name).parameters = {
+        JsType::kNumber, JsType::kObject, JsType::kObject};
+    PrepareCallee(name);
+    const bool same = r_.Coin();
+    int64_t calls = r_.Range(0, kObjectFlowMaxHelperCalls.AsInt());
+    for (; calls > 0; calls--) {
+      Expression* first = mk::Assign(t_, Id(shared_), Allocation());
+      Expression* second = same ? Id(shared_) : Allocation();
+      Push(out_,
+           Guarded(ctx_, Stmt(mk::Call(t_, Id(name),
+                                       {SelectorValue(), first, second}))));
+    }
+  }
+
+  // A value of the parameter that selects paths. Before the optimization
+  // request, it has only some of its values.
+  Expression* SelectorValue(std::string_view counter = {}) {
+    const int most = optimized_ ? kObjectFlowMaxSelector.AsInt()
+                                : kObjectFlowMaxWarmSelector.AsInt();
+    return counter.empty() || r_.Coin()
+               ? Num(r_.Range(0, most))
+               : Binary(BinaryOp::kMod, Id(counter), Num(most + 1));
+  }
+
+  // A condition that does not use the identity of an object.
+  Expression* Condition() {
+    if (!selector_.empty() && r_.Coin()) {
+      const BinaryOp op = r_.Pick(
+          {BinaryOp::kStrictEq, BinaryOp::kGreaterThanEq, BinaryOp::kBitAnd});
+      return Binary(op, Id(selector_),
+                    Num(r_.Range(1, kObjectFlowMaxSelector.AsInt())));
+    }
+    Expression* left = values_.empty() ? Field() : Id(r_.Pick(values_));
+    return Binary(CodeGen::RandomComparisonOp(r_), left, NumberValue());
+  }
+
+  // Any object variable, also one that can hold null.
+  std::string_view Subject() {
+    std::vector<std::string_view> names = objects_;
+    names.insert(names.end(), maybes_.begin(), maybes_.end());
+    return r_.Pick(names);
+  }
+
+  // A value for one side of a test. Each kind of source that this position has
+  // is equally likely.
+  Expression* Operand() {
+    while (true) {
+      switch (r_.Index(9)) {
+        case 0:
+          return Id(r_.Pick(objects_));
+        case 1:
+          return Id(shared_);
+        case 2:
+          return cg_.Nullish();
+        case 3:
+          return Literal(FieldNames());
+        case 4:
+          return CallResult();
+        case 5:
+          return OptionalLoad(Subject());
+        case 6:
+          if (!maybes_.empty()) {
+            return Id(r_.Pick(maybes_));
+          }
+          break;
+        case 7:
+          if (!parameters_.empty()) {
+            return Id(r_.Pick(parameters_));
+          }
+          break;
+        default:
+          if (!places_.empty()) {
+            return t_->Clone(r_.Pick(places_).load);
+          }
+          break;
+      }
+    }
+  }
+
+  // A call of a maker, of a helper or of the function outside_.
+  Expression* CallResult() {
+    const size_t pick = r_.Index(makers_.size() + helpers_.size() + 1);
+    if (pick < makers_.size()) {
+      return MakerCall(makers_[pick]);
+    }
+    return pick == makers_.size() + helpers_.size()
+               ? OutsideCall()
+               : HelperCall(helpers_[pick - makers_.size()]);
+  }
+
+  // A call that returns the shared object or null.
+  Expression* OutsideCall() {
+    return mk::Call(t_, Id(outside_), {Id(selector_)});
+  }
+
+  // `h(k, a, b)`. The helper often gets one object 2 times.
+  Expression* HelperCall(std::string_view helper) {
+    const std::string_view first = r_.Pick(objects_);
+    const std::string_view second = r_.Coin() ? first : r_.Pick(objects_);
+    return mk::Call(
+        t_, Id(helper),
+        {r_.Coin() ? Id(selector_) : SelectorValue(), Id(first), Id(second)});
+  }
+
+  // `x?.a`
+  Expression* OptionalLoad(std::string_view x) {
+    MemberExpression* load = mk::Member(t_, Id(x), r_.Pick(names_));
+    load->optional = true;
+    return mk::Chain(t_, load);
+  }
+
+  // A condition and the variables that it tests. In the path where the
+  // condition is `when`, `proves` tells that these variables hold objects.
+  struct Test {
+    Expression* condition = nullptr;
+    std::string_view x = {};
+    std::string_view y = {};
+    bool proves = false;
+    bool when = true;
+  };
+
+  // The names and the facts for a test that is true if x and y are equal.
+  Test Equal(Expression* x, Expression* y) {
+    Test test;
+    for (auto [name, value] : {std::pair{&test.x, x}, std::pair{&test.y, y}}) {
+      auto* id = value->As<Identifier>();
+      if (id != nullptr &&
+          (Contains(objects_, id->name) || Contains(maybes_, id->name))) {
+        *name = id->name;
+      }
+    }
+    test.proves = Contains(objects_, test.x) || Contains(objects_, test.y);
+    return test;
+  }
+
+  // For some objects the result of a test is a constant. For others it depends
+  // on the path, the iteration or the arguments.
+  Test ObjectTest() {
+    const size_t kind = r_.Index(7);
+    const BinaryOp op = r_.Pick({BinaryOp::kStrictEq, BinaryOp::kStrictNotEq,
+                                 BinaryOp::kEq, BinaryOp::kNotEq});
+    if (kind < 2) {
+      Expression* x = Operand();
+      Expression* y = Operand();
+      Test test = Equal(x, y);
+      if (kind == 0) {
+        test.when = op == BinaryOp::kStrictEq || op == BinaryOp::kEq;
+        test.condition = Binary(op, x, y);
+      } else {
+        test.condition = mk::CallMethod(t_, Id("Object"), "is", {x, y});
+      }
+      return test;
+    }
+    Test test = {nullptr, Subject()};
+    Expression* x = Id(test.x);
+    switch (kind) {
+      case 2:
+        x = Binary(op, mk::Unary(t_, UnaryOp::kTypeof, x),
+                   mk::Str(t_, r_.Pick({"object", "undefined", "function"})));
+        break;
+      case 3:
+        // An object of a literal maker is not an instance of the maker.
+        test.proves = true;
+        x = Binary(BinaryOp::kInstanceof, x,
+                   Id(makers_.empty() || r_.Coin() ? "Object"
+                                                   : r_.Pick(makers_).name));
+        break;
+      case 4:
+        if (!Contains(objects_, test.x)) {
+          x = Source(false);
+        }
+        x = Binary(BinaryOp::kIn, mk::Str(t_, r_.Pick(names_)), x);
+        break;
+      case 5:
+        test.proves = true;
+        test.when = r_.Coin();
+        x = test.when ? x : mk::Unary(t_, UnaryOp::kNot, x);
+        break;
+      default:
+        x = mk::Logical(t_, LogicalOp::kNullish, x, Operand());
+        x = Binary(op, x, Operand());
+        break;
+    }
+    test.condition = x;
+    return test;
+  }
+
+  Expression* AnyTest() {
+    return r_.Coin() ? ObjectTest().condition : Condition();
+  }
+
+  // The steps for one outcome of a test.
+  Statement* Path(const Test& test, bool outcome, bool exits) {
+    return Nested([&](Statements* steps) {
+      for (std::string_view name : {test.x, test.y}) {
+        if (test.proves && outcome == test.when && !name.empty() &&
+            !Contains(objects_, name)) {
+          objects_.push_back(name);
+        }
+      }
+      AddSteps(steps, BlockSteps());
+      if (exits) {
+        Statement* const all[] = {mk::Return(t_, Result()),
+                                  mk::Throw(t_, Id(r_.Pick(objects_))),
+                                  mk::Break(t_), mk::Continue(t_)};
+        steps->push_back(all[r_.Index(in_loop_ ? 4 : 2)]);
+      }
+    });
+  }
+
+  int64_t BlockSteps() {
+    return 1 + r_.SmallCount(kObjectFlowMaxBlockSteps.AsInt() - 1);
+  }
+
+  void AddSteps(Statements* steps, int64_t count) {
+    for (int64_t i = 0; i < count; i++) {
+      if (identity_ && r_.Chance(kObjectFlowIdentityStepChance())) {
+        AddIdentityStep(steps);
+      } else {
+        steps->push_back(Step(/*in_block=*/depth_ > 0));
+      }
+    }
+  }
+
+  void AddIdentityStep(Statements* steps) {
+    switch (r_.Index(8)) {
+      case 0:
+        return AddHold(steps);
+      case 1:
+        return AddReload(steps);
+      case 2:
+        return AddSelect(steps);
+      case 3:
+        // The result of a call can be any value.
+        steps->push_back(
+            Bind(ctx_.builder.FreshName("o"), CallResult(), false));
+        return;
+      case 4:
+        return AddFate(steps);
+      case 5:
+        // Only the top level of the function has loops.
+        return depth_ == 0 ? AddLoop(steps) : AddReload(steps);
+      default:
+        return AddTest(steps);
+    }
+  }
+
+  // A test with an effect for its outcomes. At most one outcome leaves.
+  void AddTest(Statements* steps) {
+    const bool blocks = depth_ < kObjectFlowMaxTestDepth.AsInt();
+    const size_t form = r_.Index(blocks ? 6 : 2);
+    const bool exits = r_.Chance(kObjectFlowExitChance());
+    const bool first = r_.Coin();
+    if (form == 2) {
+      // `switch (x) { case y: {...} case null: {...} default: {...} }`
+      Expression* x = Operand();
+      std::vector<SwitchCase*> cases;
+      const int count = 1 + r_.SmallCount(kObjectFlowMaxCases.AsInt() - 1);
+      for (int i = 0; i < count; i++) {
+        Expression* y = Operand();
+        Statement* path = Path(Equal(x, y), true, exits && first);
+        cases.push_back(mk::Case(t_, y, {path, mk::Break(t_)}));
+      }
+      cases.push_back(
+          mk::Case(t_, nullptr, {Path(Test(), false, exits && !first)}));
+      steps->push_back(mk::Switch(t_, x, std::move(cases)));
+      return;
+    }
+    Test test = ObjectTest();
+    if (r_.Chance(kObjectFlowStoredTestChance())) {
+      // `let v = x === y; ...; if (v) {...}`
+      steps->push_back(Load(test.condition));
+      test.condition = Id(values_.back());
+      AddSteps(steps, r_.Coin() ? 1 : 0);
+    }
+    if (form == 0) {
+      // `let v = x === y ? a.p : 1;`
+      Expression* consequent = Field();
+      steps->push_back(
+          Load(mk::Cond(t_, test.condition, consequent, NumberValue())));
+    } else if (form == 1) {
+      // `x === y && (a.p = v);`
+      Expression* field = Field();
+      Expression* store = mk::Assign(t_, field, Value(true));
+      steps->push_back(
+          Stmt(mk::Logical(t_, first ? LogicalOp::kAnd : LogicalOp::kOr,
+                           test.condition, store)));
+    } else {
+      Statement* consequent = Path(test, true, exits && first);
+      Statement* alternate = r_.Chance(kObjectFlowElseChance())
+                                 ? Path(test, false, exits && !first)
+                                 : nullptr;
+      steps->push_back(mk::If(t_, test.condition, consequent, alternate));
+    }
+  }
+
+  // An object of the function, a new object, or null. `*is_object` becomes
+  // false for null.
+  Expression* Candidate(bool* is_object) {
+    if (r_.Chance(kObjectFlowNullChance())) {
+      *is_object = false;
+      return cg_.Nullish();
+    }
+    return r_.Coin() ? Id(r_.Pick(objects_)) : Source(true);
+  }
+
+  // Stores objects in a field, a captured variable, a new array or a new
+  // object. A reload step can give them a new name.
+  void AddHold(Statements* steps) {
+    const std::string_view name = ctx_.builder.FreshName("h");
+    const size_t kind = r_.Index(4);
+    if (kind == 0) {
+      // Other steps also store to this field.
+      Expression* field = Field();
+      steps->push_back(Assign(t_->Clone(field), Id(r_.Pick(objects_))));
+      places_.push_back({field, field, false});
+      return;
+    }
+    if (kind == 1) {
+      const std::string_view reader = ctx_.builder.FreshName("get");
+      steps->push_back(mk::Let(t_, name, Id(r_.Pick(objects_))));
+      steps->push_back(mk::Const(t_, reader, mk::ArrowExpr(t_, {}, Id(name))));
+      places_.push_back({mk::Call(t_, Id(reader), {}), Id(name), true});
+      return;
+    }
+    // Only one of the lists goes into the program.
+    std::vector<Expression*> elements;
+    std::vector<Node*> properties;
+    const int count = 1 + r_.SmallCount(kObjectFlowMaxFields.AsInt() - 1);
+    for (int i = 0; i < count; i++) {
+      bool is_object = true;
+      elements.push_back(Candidate(&is_object));
+      const std::string_view key = ctx_.builder.FreshName("p");
+      properties.push_back(mk::Prop(t_, key, elements.back()));
+      Expression* place = kind == 2 ? mk::Index(t_, Id(name), Num(i))
+                                    : mk::Member(t_, Id(name), key);
+      places_.push_back({place, place, is_object});
+    }
+    Expression* holder =
+        kind == 2 ? static_cast<Expression*>(mk::Array(t_, std::move(elements)))
+                  : mk::Object(t_, std::move(properties));
+    steps->push_back(mk::Const(t_, name, holder));
+  }
+
+  // `let o = h.p;`: a new name for an object in a place. The place can then
+  // get a number, null or another object, also without a load before it.
+  void AddReload(Statements* steps) {
+    if (places_.empty()) {
+      AddHold(steps);
+    }
+    // The store and the load can have another step between them.
+    AddSteps(steps, r_.Coin() ? 1 : 0);
+    Place& place = r_.Pick(places_);
+    const size_t order = r_.Index(4);
+    if (order != 0) {
+      steps->push_back(Bind(ctx_.builder.FreshName("o"), t_->Clone(place.load),
+                            place.is_object));
+    }
+    if (order < 2) {
+      const size_t kind = r_.Index(3);
+      Expression* value = kind == 0   ? Source(true)
+                          : kind == 1 ? NumberValue()
+                                      : cg_.Nullish();
+      place.is_object = place.is_object && kind == 0;
+      steps->push_back(Assign(t_->Clone(place.target), value));
+    }
+  }
+
+  // A variable that gets one of several objects, or null.
+  void AddSelect(Statements* steps) {
+    const std::string_view name = ctx_.builder.FreshName("o");
+    bool is_object = true;
+    auto assign = [&]() { return Assign(Id(name), Candidate(&is_object)); };
+    Expression* test = AnyTest();
+    Expression* value = Candidate(&is_object);
+    Statement* change = nullptr;
+    switch (r_.Index(4)) {
+      case 0:
+        value = mk::Cond(t_, test, value, Candidate(&is_object));
+        break;
+      case 1: {
+        const LogicalOp op = CodeGen::RandomLogicalOp(r_);
+        const std::string_view x = Subject();
+        is_object =
+            is_object && (op != LogicalOp::kAnd || Contains(objects_, x));
+        value = mk::Logical(t_, op, Id(x), value);
+        break;
+      }
+      case 2: {
+        Statement* consequent = assign();
+        change = mk::If(t_, test, consequent, r_.Coin() ? assign() : nullptr);
+        break;
+      }
+      default: {
+        std::vector<SwitchCase*> cases;
+        const int64_t most = kObjectFlowMaxSelector.AsInt();
+        for (int64_t i = r_.Range(0, most); i <= most; i++) {
+          cases.push_back(mk::Case(t_, Num(i), {assign(), mk::Break(t_)}));
+        }
+        change = mk::Switch(t_, Id(selector_), std::move(cases));
+        break;
+      }
+    }
+    steps->push_back(Bind(name, value, is_object));
+    if (change != nullptr) {
+      steps->push_back(change);
+    }
+  }
+
+  // An object escapes, or the function deoptimizes and must create its
+  // objects again. Often this is on one path only. The next steps then use the
+  // identity of the objects.
+  void AddFate(Statements* steps) {
+    Expression* object = Id(r_.Pick(objects_));
+    Expression* const fates[] = {
+        mk::Assign(t_, Id(shared_), object),
+        mk::Assign(t_, Id(shared_), mk::ArrowExpr(t_, {}, object)),
+        mk::CallMethod(t_, Id("Object"), r_.Pick({"keys", "freeze"}), {object}),
+        mk::Native(t_, "DeoptimizeFunction", {Id(function_)})};
+    Statement* fate = Stmt(fates[r_.Index(std::size(fates))]);
+    steps->push_back(r_.Coin() ? mk::If(t_, AnyTest(), mk::Block(t_, {fate}))
+                               : fate);
+  }
+
+  // A loop that gives a variable another object, or null, at the end of each
+  // iteration.
+  void AddLoop(Statements* steps) {
+    const std::string_view name = ctx_.builder.FreshName("o");
+    const std::string_view counter = ctx_.builder.FreshName("i");
+    const bool gets_null = r_.Chance(kObjectFlowNullChance());
+    bool is_object = !gets_null;
+    Expression* start = Candidate(&is_object);
+    steps->push_back(Bind(name, start, is_object));
+    in_loop_ = true;
+    Statement* body = Nested([&](Statements* inner) {
+      values_.push_back(counter);
+      AddSteps(inner, BlockSteps());
+      Expression* next = Another(name);
+      if (gets_null) {
+        Expression* test = AnyTest();
+        next = mk::Cond(t_, test, next, cg_.Nullish());
+      }
+      inner->push_back(Assign(Id(name), next));
+    });
+    in_loop_ = false;
+    const int64_t count = r_.Range(1, kObjectFlowMaxLoopCount.AsInt());
+    steps->push_back(mk::CountedLoop(t_, counter, Num(count), body));
   }
 
   // --- the calls -------------------------------------------------------------
@@ -1149,16 +1735,26 @@ class ObjectFlow {
     return args;
   }
 
-  // A call of the function. If the call can throw, it is in a try
+  // A call of the function. In an identity program, each call selects paths.
+  Expression* FunctionCall(std::vector<Expression*> args,
+                           std::string_view counter = {}) {
+    if (identity_) {
+      args.push_back(SelectorValue(counter));
+    }
+    return mk::Call(t_, Id(function_), std::move(args));
+  }
+
+  // The same as a statement. If the call can throw, it is in a try
   // statement. In a loop, the handler ends the loop: a call that throws
   // once usually throws in each iteration.
-  Statement* Call(std::vector<Expression*> args, bool in_loop = false) {
-    Statement* call = Stmt(mk::Call(t_, Id(function_), std::move(args)));
+  Statement* Call(std::vector<Expression*> args,
+                  std::string_view counter = {}) {
+    Statement* call = Stmt(FunctionCall(std::move(args), counter));
     if (!guard_) {
       return call;
     }
     Statements handler;
-    if (in_loop) {
+    if (!counter.empty()) {
       handler.push_back(mk::Break(t_));
     }
     return mk::Try(t_, {call}, ctx_.builder.FreshName("e"), std::move(handler));
@@ -1172,7 +1768,7 @@ class ObjectFlow {
     // A long loop in a loop of the program costs too much time.
     if (!ctx_.syntax.in_loop && r_.Chance(kObjectFlowLoopWarmupChance())) {
       std::string_view counter = ctx_.builder.FreshName("i");
-      Statement* call = Call(Arguments(counter), /*in_loop=*/true);
+      Statement* call = Call(Arguments(counter), counter);
       Push(out_, mk::CountedLoop(t_, counter,
                                  mk::Num(t_, kObjectFlowLoopCount.AsInt()),
                                  mk::Block(t_, {call})));
@@ -1188,10 +1784,9 @@ class ObjectFlow {
                    ? "OptimizeFunctionOnNextCall"
                    : "OptimizeMaglevOnNextCall",
                function_);
+    optimized_ = true;
     cg_.DeclareMaybeGuarded(
-        out_,
-        mk::Call(t_, Id(function_),
-                 lists.Next(kObjectFlowOptimizedReuseChance())),
+        out_, FunctionCall(lists.Next(kObjectFlowOptimizedReuseChance())),
         JsType::kUnknown, "r", guard_ ? 1.0 : 0.0);
     if (r_.Chance(kObjectFlowExtraCallChance())) {
       Push(out_, Call(lists.Next(kObjectFlowOptimizedReuseChance())));
@@ -1223,6 +1818,22 @@ class ObjectFlow {
   // position.
   std::vector<std::string_view> objects_;
   std::vector<std::string_view> values_;
+
+  // The rest is for identity programs.
+  bool identity_ = false;
+  // Functions with a selector and 2 objects as parameters.
+  std::vector<std::string_view> helpers_;
+  // Object variables in scope that can also hold null or another value.
+  std::vector<std::string_view> maybes_;
+  std::vector<Place> places_;
+  // The object parameters of the current function.
+  std::vector<std::string_view> parameters_;
+  std::string_view shared_;    // a variable outside of the function
+  std::string_view outside_;   // a function that returns it, never inlined
+  std::string_view selector_;  // the parameter that selects paths
+  int depth_ = 0;              // blocks around the current position
+  bool in_loop_ = false;
+  bool optimized_ = false;  // after the optimization request
 };
 
 GEN(ObjectFlow) {
@@ -7780,7 +8391,8 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        kRecursive, GenLiteralFactory},
       {"ObjectFlow",
        "function f(a) { let o = mk(a); o.x = v; o = other; ... return o.y; } "
-       "with inlined makers and accessors, warmed up and optimized",
+       "with inlined makers and accessors, sometimes with identity tests on "
+       "aliases, warmed up and optimized",
        1, kRecursive, GenObjectFlow},
       {"NumberChain",
        "3-7 dependent let statements with arithmetic, bitwise, shift and "

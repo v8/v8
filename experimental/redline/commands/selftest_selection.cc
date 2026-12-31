@@ -1674,9 +1674,12 @@ bool HasNestedBlock(fast::Node* root) {
 // The generator then sees u, a variable of unknown type, and in half of the
 // samples `arguments` with the type object. The initializer of a new object
 // must not use u. No code can use `arguments`: in the function of
-// ObjectFlow, it is a different object.
+// ObjectFlow, it is a different object. Identity programs can have nested
+// blocks. For them, the caller passes `text`, which gets the text of all
+// programs.
 bool CheckObjectFlowSamples(const GeneratorSet& generators, bool in_function,
-                            int samples, std::string* error) {
+                            int samples, std::string* error,
+                            std::string* text = nullptr) {
   Generator* object_flow = generators.Find("ObjectFlow");
   if (object_flow == nullptr) {
     *error = "no generator ObjectFlow";
@@ -1717,7 +1720,7 @@ bool CheckObjectFlowSamples(const GeneratorSet& generators, bool in_function,
                               fast::Print(statement).c_str());
         return false;
       }
-      if (HasNestedBlock(statement)) {
+      if (text == nullptr && HasNestedBlock(statement)) {
         *error = StringPrintf("sample %d: a block contains a block: %s", i,
                               fast::Print(statement).c_str());
         return false;
@@ -1734,6 +1737,9 @@ bool CheckObjectFlowSamples(const GeneratorSet& generators, bool in_function,
       *error = StringPrintf("sample %d does not parse: %s", i,
                             parse_error.message.c_str());
       return false;
+    }
+    if (text != nullptr) {
+      *text += source;
     }
   }
   return true;
@@ -1994,7 +2000,7 @@ void CheckEdgeCases(Checker* checker) {
   {
     TunableRegistry& reg = TunableRegistry::Instance();
     std::string err;
-    bool ok = true;
+    bool ok = reg.Set("generators.ObjectFlow.identity_chance", 0.0, &err);
     for (const char* step :
          {"store", "load", "update", "rebind", "accessor", "escape"}) {
       ok = ok && reg.Set(StringPrintf("generators.ObjectFlow.%s_weight", step),
@@ -2012,8 +2018,10 @@ void CheckEdgeCases(Checker* checker) {
   {
     TunableRegistry& reg = TunableRegistry::Instance();
     std::string err;
-    bool ok = reg.Set("generators.ObjectFlow.max_outer_objects", 8.0, &err) &&
-              reg.Set("generators.ObjectFlow.visible_object_chance", 0.5, &err);
+    bool ok =
+        reg.Set("generators.ObjectFlow.max_outer_objects", 8.0, &err) &&
+        reg.Set("generators.ObjectFlow.visible_object_chance", 0.5, &err) &&
+        reg.Set("generators.ObjectFlow.identity_chance", 0.0, &err);
     std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
     ok = ok &&
          CheckObjectFlowSamples(*generators, /*in_function=*/true, 200, &err);
@@ -2022,6 +2030,31 @@ void CheckEdgeCases(Checker* checker) {
         "ObjectFlow: new objects do not use visible variables, and no code "
         "uses arguments",
         ok, err);
+  }
+  // The identity programs of ObjectFlow have all forms of tests, aliases,
+  // exits and escapes.
+  {
+    TunableRegistry& reg = TunableRegistry::Instance();
+    std::string err;
+    std::string text;
+    bool ok = reg.Set("generators.ObjectFlow.identity_chance", 1.0, &err);
+    std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+    for (bool in_function : {false, true}) {
+      ok = ok &&
+           CheckObjectFlowSamples(*generators, in_function, 200, &err, &text);
+    }
+    reg.Reset();
+    for (const char* form :
+         {" === ", " !== ", " == ", " != ", "Object.is(", "typeof o",
+          " instanceof C", "\" in o", "switch (o", "?.", " ?? ", "() => h",
+          "break;", "throw o", "g0 = o", "%DeoptimizeFunction(f"}) {
+      if (ok && text.find(form) == std::string::npos) {
+        ok = false;
+        err = StringPrintf("no program has `%s`", form);
+      }
+    }
+    checker->Check("ObjectFlow: identity programs parse and have all forms", ok,
+                   err);
   }
 }
 

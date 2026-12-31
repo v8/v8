@@ -18,7 +18,7 @@ Fixup	1	3c1110bad16d326d		noop
 Fixup	2	3c1110bad16d326d		noop
 Fixup	3	3c1110bad16d326d		noop
 Fixup	4	3c1110bad16d326d		noop
-Prefix	0	f3875651860fa691	inserted BooleanDecl+ResizableBufferDecl+DisposableDecl+TemplateDecl+BigIntDecl+ArrowDecl+BuiltinInstanceDecl+BigIntDecl+ArrowDecl+IntegerDecl+ObjectDecl+IntegerDecl	let b0 = false; let rab0 = new ArrayBuffer(264, {maxByteLength: 274});
+Prefix	0	a2c68adff059430d	inserted BooleanDecl+ResizableBufferDecl+DisposableDecl+TemplateDecl+BigIntDecl+ArrowDecl+StringDecl+ObjectDecl+ConstructorFunctionDecl+TypedArrayDecl+StringDecl+RegExpDecl	let b0 = false; let rab0 = new ArrayBuffer(264, {maxByteLength: 274});
 Prefix	1	cf9402eef26bf325	inserted IntegerDecl+TemplateDecl+IntegerDecl+BooleanDecl+FloatDecl+TemplateDecl+TypedArrayDecl+ArrayDecl+TemplateDecl+StringDecl	let v0 = 24096; let s0 = `, ${null}foo${9223372036854775807n}foo${null
 Prefix	2	67954b9c0b350415	inserted ArrowDecl+ObjectDecl+ArrayDecl+IterableDecl+ResizableBufferDecl+RegExpDecl+ObjectDecl+StringDecl+ResizableBufferDecl+TypedArrayDecl	let f0 = function(a0, a1, a2) {   const v0 = a2[Symbol.toPrimitive];
 Prefix	3	53bcc65e3ad25fe0	inserted BigIntDecl+ObjectDecl+ObjectDecl+FloatDecl+BigIntDecl+SymbolDecl+ArrayDecl+ArrowDecl+ObjectDecl+BuiltinInstanceDecl+ObjectDecl+ArrayDecl	let n0 = -701096n; let obj0 = {}; var obj1 = {}; const v0 = 127; let n
