@@ -9,9 +9,12 @@
 
 namespace redline {
 
-// Offline checks of general program shapes: the kinds of callables in
-// protocol hooks, calls with the wrong internal method, copies of super(), and
-// callees that are the result of a call.
+// Offline checks of general program shapes:
+// - the kinds of callables in protocol hooks
+// - calls with the wrong internal method
+// - copies of super()
+// - callees that are the result of a call
+// - one value that a function writes to several variables
 void RunShapeChecks(Checker* checker);
 
 }  // namespace redline

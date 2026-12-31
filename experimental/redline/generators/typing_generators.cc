@@ -5,6 +5,7 @@
 #include "experimental/redline/generators/typing_generators.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +14,8 @@
 #include "experimental/redline/core/known_keys.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/fast/printer.h"
+#include "experimental/redline/generators/api_generators.h"
+#include "experimental/redline/generators/call_generators.h"
 
 namespace redline {
 
@@ -791,6 +794,361 @@ GEN(SharedNameDecl) {
   return true;
 }
 
+REDLINE_TUNABLE(kSharedStoreMaxTargets, "generators.SharedStore.max_targets", 4,
+                2, 16, "most variables that get the same value");
+REDLINE_TUNABLE(kSharedStoreVisibleChance,
+                "generators.SharedStore.visible_chance", 0.25, 0, 1,
+                "probability that a target is a visible variable of the "
+                "script scope instead of a new one");
+REDLINE_TUNABLE(kSharedStoreVarWeight, "generators.SharedStore.var_weight", 1,
+                0, 100, "relative weight of a new var declaration as a target");
+REDLINE_TUNABLE(kSharedStoreLetWeight, "generators.SharedStore.let_weight", 2,
+                0, 100, "relative weight of a new let declaration as a target");
+REDLINE_TUNABLE(kSharedStoreGlobalWeight,
+                "generators.SharedStore.global_weight", 1, 0, 100,
+                "relative weight of a new property of globalThis as a target");
+REDLINE_TUNABLE(kSharedStoreUninitializedChance,
+                "generators.SharedStore.uninitialized_chance", 0.1, 0, 1,
+                "probability that a new declaration has no initializer");
+REDLINE_TUNABLE(kSharedStoreNumbersChance,
+                "generators.SharedStore.numbers_chance", 0.6, 0, 1,
+                "probability that all values are numbers");
+REDLINE_TUNABLE(kSharedStoreSmallIntMax, "generators.SharedStore.small_int_max",
+                100, 1, 1 << 29,
+                "largest absolute value of a small integer value");
+REDLINE_TUNABLE(kSharedStoreChainWeight, "generators.SharedStore.chain_weight",
+                2, 0, 100,
+                "relative weight of one chained assignment (a = b = v)");
+REDLINE_TUNABLE(kSharedStoreSequenceWeight,
+                "generators.SharedStore.sequence_weight", 2, 0, 100,
+                "relative weight of consecutive assignments (a = v; b = v)");
+REDLINE_TUNABLE(kSharedStoreMixedWeight, "generators.SharedStore.mixed_weight",
+                1, 0, 100,
+                "relative weight of chained assignments after each other");
+REDLINE_TUNABLE(kSharedStoreCompoundChance,
+                "generators.SharedStore.compound_chance", 0.15, 0, 1,
+                "probability that the innermost assignment of a chain is a "
+                "compound assignment (a = b += v)");
+REDLINE_TUNABLE(kSharedStoreReadChance, "generators.SharedStore.read_chance",
+                0.2, 0, 1,
+                "probability that the function reads a target between two "
+                "assignments");
+REDLINE_TUNABLE(kSharedStoreBranchChance,
+                "generators.SharedStore.branch_chance", 0.2, 0, 1,
+                "probability that the assignments are in an if statement");
+REDLINE_TUNABLE(kSharedStoreLoopChance, "generators.SharedStore.loop_chance",
+                0.2, 0, 1, "probability that the assignments are in a loop");
+REDLINE_TUNABLE(kSharedStoreMaxIterations,
+                "generators.SharedStore.max_iterations", 4, 1, 1000,
+                "most iterations of the loop around the assignments");
+REDLINE_TUNABLE(kSharedStoreMaxStatements,
+                "generators.SharedStore.max_statements", 1, 0, 16,
+                "most generated statements before the assignments");
+REDLINE_TUNABLE(kSharedStoreReaderChance,
+                "generators.SharedStore.reader_chance", 0.5, 0, 1,
+                "probability of a second function that only reads the targets");
+REDLINE_TUNABLE(kSharedStoreMaxRounds, "generators.SharedStore.max_rounds", 4,
+                1, 64, "most rounds of calls of the functions");
+REDLINE_TUNABLE(kSharedStoreSameKindChance,
+                "generators.SharedStore.same_kind_chance", 0.6, 0, 1,
+                "probability that the value of a call has the number "
+                "representation or type of the first call");
+REDLINE_TUNABLE(kSharedStoreOptimizeChance,
+                "generators.SharedStore.optimize_chance", 0.6, 0, 1,
+                "probability that one of the functions is optimized between "
+                "two rounds");
+REDLINE_TUNABLE(kSharedStoreTurbofanChance,
+                "generators.SharedStore.turbofan_chance", 0.5, 0, 1,
+                "probability of %OptimizeFunctionOnNextCall rather than "
+                "%OptimizeMaglevOnNextCall");
+
+// The number representations that V8 tracks for a variable, and all other
+// types.
+enum class ValueKind {
+  kSmallInteger,
+  kInt32,
+  kLargeInteger,
+  kFraction,
+  kSpecialNumber,
+  kOther,
+};
+
+ValueKind RandomValueKind(Random& r, bool numbers_only) {
+  return numbers_only ? r.Pick({ValueKind::kSmallInteger, ValueKind::kInt32,
+                                ValueKind::kLargeInteger, ValueKind::kFraction,
+                                ValueKind::kSpecialNumber})
+                      : r.Pick({ValueKind::kSmallInteger, ValueKind::kInt32,
+                                ValueKind::kFraction, ValueKind::kOther,
+                                ValueKind::kOther});
+}
+
+// A literal of the kind.
+Expression* ValueOfKind(CodeGen& cg, ValueKind kind) {
+  Random& r = cg.rng();
+  Tree* t = cg.tree();
+  const int64_t small = kSharedStoreSmallIntMax.AsInt();
+  switch (kind) {
+    case ValueKind::kSmallInteger:
+      return mk::Num(t, static_cast<double>(r.Range(-small, small)));
+    case ValueKind::kInt32:
+      return cg.Int32();
+    case ValueKind::kLargeInteger: {
+      // An integer without an int32 representation.
+      const double magnitude =
+          static_cast<double>(r.Range(int64_t{1} << 31, int64_t{1} << 53));
+      return mk::Num(t, r.Coin() ? magnitude : -magnitude - 1);
+    }
+    case ValueKind::kFraction:
+      return mk::Num(t, static_cast<double>(r.Range(-small, small)) + 0.5);
+    case ValueKind::kSpecialNumber:
+      return mk::Num(t, r.Pick({-0.0, std::numeric_limits<double>::quiet_NaN(),
+                                std::numeric_limits<double>::infinity(),
+                                -std::numeric_limits<double>::infinity()}));
+    case ValueKind::kOther:
+      return cg.Literal(
+          r.Pick({JsType::kString, JsType::kBoolean, JsType::kNullish,
+                  JsType::kBigInt, JsType::kObject, JsType::kArray}));
+  }
+  return cg.Number();
+}
+
+// True if a loop of the program reads the variable in its test, or if the head
+// of a for statement declares it. A write to such a variable can make the loop
+// endless.
+bool ControlsLoop(GenContext& ctx, const Binding* binding) {
+  auto in_loop_head = [&](Node* node, bool declares) {
+    for (Node* parent = ctx.builder.ParentOf(node); parent != nullptr;
+         node = parent, parent = ctx.builder.ParentOf(parent)) {
+      if (auto* loop = parent->As<ForStatement>()) {
+        return node == loop->test || (declares && node == loop->init);
+      }
+      if (auto* loop = parent->As<WhileStatement>()) {
+        return node == loop->test;
+      }
+      if (auto* loop = parent->As<DoWhileStatement>()) {
+        return node == loop->test;
+      }
+      if (parent->IsStatement() && !parent->Is<VariableDeclaration>()) {
+        return false;
+      }
+    }
+    return false;
+  };
+  return std::any_of(binding->declarations.begin(), binding->declarations.end(),
+                     [&](Identifier* id) { return in_loop_head(id, true); }) ||
+         std::any_of(binding->references.begin(), binding->references.end(),
+                     [&](Identifier* id) { return in_loop_head(id, false); });
+}
+
+// The visible let and var variables of the script scope, without the variables
+// that control a loop.
+std::vector<std::string_view> ScriptVariables(GenContext& ctx) {
+  std::vector<std::string_view> names;
+  for (const Variable& v : ctx.visible) {
+    if (v.binding != nullptr && !v.is_constant && v.binding->scope != nullptr &&
+        v.binding->scope->kind == ScopeKind::kScript &&
+        (v.binding->kind == BindingKind::kLet ||
+         v.binding->kind == BindingKind::kVar) &&
+        ctx.FindVisible(v.name) == &v && !ControlsLoop(ctx, v.binding)) {
+      names.push_back(v.name);
+    }
+  }
+  return names;
+}
+
+// True if a new let or var declaration at the insertion point makes a variable
+// of the script scope.
+bool AtScriptScope(const GenContext& ctx) {
+  if (ctx.depth != 0 || !ctx.slot.valid()) {
+    return false;
+  }
+  if (auto* part = ctx.slot.owner->As<BundleModule>()) {
+    return part->part_kind == BundlePartKind::kScript;
+  }
+  return ctx.slot.owner->Is<Program>();
+}
+
+// A function writes one value to several variables of the global environment.
+// ECMA-262: the value of an assignment expression is the assigned value, so
+// `a = b = v` stores v 2 times. The global environment has a declarative
+// record for let and an object record for var and the global object. Fuzzilli's
+// NamedVariableGenerator and its reassignment generators write one variable at
+// a time. The earlier values of the variables have different number
+// representations or types, because V8 tracks both for each variable
+// (src/objects/contexts.h, PropertyCellType in src/objects/property-details.h).
+GEN(SharedStore) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  // The code runs all functions that it makes.
+  HideEnclosingFunctionsScope hide(ctx);
+  const bool numbers_only = r.Chance(kSharedStoreNumbersChance());
+  const JsType type = numbers_only ? JsType::kNumber : JsType::kUnknown;
+
+  // The targets.
+  std::vector<std::string_view> targets;
+  std::vector<std::string_view> visible = ScriptVariables(ctx);
+  const int count = 2 + r.SmallCount(kSharedStoreMaxTargets.AsInt() - 2);
+  for (int i = 0; i < count; i++) {
+    if (!visible.empty() && r.Chance(kSharedStoreVisibleChance())) {
+      const size_t index = r.Index(visible.size());
+      targets.push_back(visible[index]);
+      visible.erase(visible.begin() + static_cast<std::ptrdiff_t>(index));
+      continue;
+    }
+    enum Declaration { kVar, kLet, kGlobal };
+    Declaration declaration = kGlobal;
+    if (AtScriptScope(ctx)) {
+      declaration = static_cast<Declaration>(
+          r.Weighted({kSharedStoreVarWeight(), kSharedStoreLetWeight(),
+                      kSharedStoreGlobalWeight()}));
+    }
+    const std::string_view name =
+        ctx.builder.FreshName(declaration == kGlobal ? "g" : "s");
+    Expression* init = ValueOfKind(cg, RandomValueKind(r, numbers_only));
+    if (declaration == kGlobal) {
+      out->push_back(cg.Stmt(
+          mk::Assign(t, mk::Member(t, mk::Id(t, "globalThis"), name), init)));
+    } else {
+      if (r.Chance(kSharedStoreUninitializedChance())) {
+        init = nullptr;
+      }
+      out->push_back(mk::Declare(
+          t, declaration == kVar ? VariableKind::kVar : VariableKind::kLet,
+          name, init));
+    }
+    targets.push_back(name);
+  }
+
+  // The function that writes.
+  const std::string_view writer = ctx.builder.FreshName("put");
+  const std::string_view param = ctx.builder.FreshName("p");
+  GenContext nested = ctx.Nested(true, false, false, false);
+  nested.Declare(param, type);
+  CodeGen inner(nested);
+  Statements body =
+      inner.Body(nested, r.SmallCount(kSharedStoreMaxStatements.AsInt()));
+  // The value: the parameter, a result, a constant or another target.
+  Expression* value = nullptr;
+  switch (r.Index(4)) {
+    case 0:
+      value = mk::Binary(t, CodeGen::RandomArithmeticOp(r), mk::Id(t, param),
+                         ValueOfKind(cg, RandomValueKind(r, true)));
+      break;
+    case 1:
+      value = r.Coin() ? ValueOfKind(cg, RandomValueKind(r, numbers_only))
+                       : static_cast<Expression*>(mk::Id(t, r.Pick(targets)));
+      break;
+    default:
+      break;
+  }
+  std::string_view source = param;
+  if (value != nullptr) {
+    source = ctx.builder.FreshName("v");
+    body.push_back(mk::Const(t, source, value));
+  }
+  // The assignments, in groups. Each group is one chain.
+  std::vector<std::string_view> order = targets;
+  for (size_t i = order.size(); i > 1; i--) {
+    std::swap(order[i - 1], order[r.Index(i)]);
+  }
+  enum Form { kChain, kSequence, kMixed };
+  const Form form = static_cast<Form>(
+      r.Weighted({kSharedStoreChainWeight(), kSharedStoreSequenceWeight(),
+                  kSharedStoreMixedWeight()}));
+  Statements stores;
+  for (size_t i = 0; i < order.size();) {
+    size_t length = 1;
+    if (form == kChain) {
+      length = order.size();
+    } else if (form == kMixed) {
+      length = 1 + r.Index(order.size() - i);
+    }
+    AssignOp op = AssignOp::kAssign;
+    if (length > 1 && r.Chance(kSharedStoreCompoundChance())) {
+      op = CodeGen::RandomCompoundAssignOp(r);
+    }
+    Expression* chain = mk::Id(t, source);
+    for (size_t k = 0; k < length; k++) {
+      chain = mk::Assign(t, mk::Id(t, order[i + k]), chain,
+                         k == 0 ? op : AssignOp::kAssign);
+    }
+    stores.push_back(mk::ExprStmt(t, chain));
+    i += length;
+    if (i < order.size() && r.Chance(kSharedStoreReadChance())) {
+      stores.push_back(
+          mk::Const(t, ctx.builder.FreshName("t"), mk::Id(t, r.Pick(targets))));
+    }
+  }
+  if (r.Chance(kSharedStoreBranchChance())) {
+    stores = {mk::If(t, inner.Condition(1), mk::Block(t, std::move(stores)))};
+  }
+  if (r.Chance(kSharedStoreLoopChance())) {
+    const int64_t iterations = r.Range(1, kSharedStoreMaxIterations.AsInt());
+    stores = {mk::CountedLoop(t, ctx.builder.FreshName("i"),
+                              mk::Num(t, static_cast<double>(iterations)),
+                              mk::Block(t, std::move(stores)))};
+  }
+  body.insert(body.end(), stores.begin(), stores.end());
+  // An expression that reads all targets.
+  auto read_targets = [&]() -> Expression* {
+    if (!numbers_only || r.Coin()) {
+      std::vector<Expression*> elements;
+      elements.reserve(targets.size());
+      for (std::string_view name : targets) {
+        elements.push_back(mk::Id(t, name));
+      }
+      return mk::Array(t, std::move(elements));
+    }
+    Expression* sum = mk::Id(t, targets[0]);
+    for (size_t i = 1; i < targets.size(); i++) {
+      sum = mk::Binary(t, CodeGen::RandomArithmeticOp(r), sum,
+                       mk::Id(t, targets[i]));
+    }
+    return sum;
+  };
+  body.push_back(mk::Return(t, read_targets()));
+  out->push_back(mk::FunctionDecl(t, writer, {param}, std::move(body)));
+  std::vector<std::string_view> functions = {writer};
+  if (r.Chance(kSharedStoreReaderChance())) {
+    functions.push_back(ctx.builder.FreshName("get"));
+    out->push_back(mk::FunctionDecl(t, functions.back(), {},
+                                    {mk::Return(t, read_targets())}));
+  }
+
+  const ValueKind first_kind = RandomValueKind(r, numbers_only);
+  EmitRounds(
+      ctx, cg,
+      {kSharedStoreOptimizeChance(), kSharedStoreTurbofanChance(),
+       kSharedStoreMaxRounds.AsInt()},
+      r.Pick(functions), functions,
+      [&]() {
+        const ValueKind kind = r.Chance(kSharedStoreSameKindChance())
+                                   ? first_kind
+                                   : RandomValueKind(r, numbers_only);
+        for (std::string_view function : functions) {
+          std::vector<Expression*> args;
+          if (function == writer) {
+            args.push_back(ValueOfKind(cg, kind));
+          }
+          // An operation of a BigInt and a number throws.
+          out->push_back(mk::Try(
+              t, {cg.Stmt(mk::Call(t, mk::Id(t, function), std::move(args)))},
+              ctx.builder.FreshName("e"), {}));
+        }
+      },
+      out);
+  for (std::string_view name : targets) {
+    if (ctx.FindVisible(name) == nullptr) {
+      ctx.Declare(name, type);
+    }
+  }
+  for (std::string_view function : functions) {
+    ctx.Declare(function, JsType::kFunction);
+  }
+  ctx.builder.RecordInfo(writer).parameters = {type};
+  return true;
+}
+
 REDLINE_TUNABLE(kEvalCodeMaxStatements, "generators.EvalCode.max_statements", 3,
                 1, 32, "most generated statements in the evaluated code");
 REDLINE_TUNABLE(kEvalCodeIndirectChance, "generators.EvalCode.indirect_chance",
@@ -1143,6 +1501,10 @@ void RegisterTypingGenerators(
       kRecursive, GenEvalCode);
   add("SharedNameDecl", "var a = v / let b = v / c = v over a shared name pool",
       1, kNoRequirement, GenSharedNameDecl);
+  add("SharedStore",
+      "function put(p) { a = b = p; } over let, var and global variables with "
+      "other number representations",
+      1, kRecursive, GenSharedStore);
   add("BuiltinReassign",
       "{ const s = Intl; try { Intl = v; ... } catch {} finally { Intl = s; } "
       "}",

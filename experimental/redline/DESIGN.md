@@ -332,6 +332,11 @@ The new functions of `ClosureCalls` run many times. `HideEnclosingFunctions()` (
 `ResultCallee` calls the result of another call: `f()(x)`, `o.m().call(r, x)` or `new (f())(x)`. The first call returns a closure, a class, a method, a bound function or a builtin function of the model.
 `BindingInfo::returns_function` marks the functions that return another function. `CodeGen::Callable()` sometimes uses `f()` as the callee for such a function.
 
+**Shared stores.** `SharedStore` (`generators/typing_generators.cc`) writes one value from a function to several variables of the global environment: script-scope `let` and `var` variables and properties of `globalThis`.
+At the script scope, it declares new variables. In a function, it uses only the visible script-scope variables and new properties of `globalThis`. It does not write a variable that controls a loop.
+The assignments are chained (`a = b = v`) or follow each other. The earlier values have other number representations or types, because V8 tracks these for each context slot and property cell.
+`Assignment` sometimes writes its value to 2 targets too.
+
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.
 `adaptive` moves the weights toward the components with a higher recent yield (`core/adaptive_selector.h`).
 With `reward: edges`, the yield is new edges per target execution spent. These executions include the reruns, the minimizer tests and the crash triage of the results.

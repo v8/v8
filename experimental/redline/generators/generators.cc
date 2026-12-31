@@ -1873,6 +1873,10 @@ GEN(Update) {
 REDLINE_TUNABLE(
     kAssignmentPlainChance, "generators.Assignment.plain_chance", 0.6, 0, 1,
     "probability of a plain = rather than a compound assignment operator");
+REDLINE_TUNABLE(kAssignmentChainChance, "generators.Assignment.chain_chance",
+                0.1, 0, 1,
+                "probability that a plain assignment also writes the value to "
+                "another variable (a = b = v)");
 REDLINE_TUNABLE(kAssignmentNumberHintChance,
                 "generators.Assignment.number_hint_chance", 0.7, 0, 1,
                 "probability that the right-hand side of a compound assignment "
@@ -1895,7 +1899,13 @@ GEN(Assignment) {
   if (op != AssignOp::kAssign && r.Chance(kAssignmentNumberHintChance())) {
     hint = JsType::kNumber;
   }
-  Statement* stmt = cg.Stmt(mk::Assign(T(ctx), target, cg.Value(hint, 0), op));
+  Expression* value = cg.Value(hint, 0);
+  if (op == AssignOp::kAssign && r.Chance(kAssignmentChainChance())) {
+    if (Identifier* other = cg.MutableVariable()) {
+      value = mk::Assign(T(ctx), other, value);
+    }
+  }
+  Statement* stmt = cg.Stmt(mk::Assign(T(ctx), target, value, op));
   if (ctx.syntax.strict && IsNamespaceMemberTarget(ctx, target)) {
     stmt = WrapInTry(ctx, {stmt});
   }

@@ -871,6 +871,127 @@ void CheckResultCallees(ShapeTester* tester) {
   tester->Configure({});
 }
 
+// --- one value for several variables -----------------------------------------
+
+void CheckSharedStores(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  std::string error;
+  tester->Configure({});
+  std::vector<Sample> samples =
+      tester->Generate("SharedStore", "let top = 1;\n", 400, &error);
+  bool chain = false;
+  bool compound = false;
+  bool sequence = false;
+  auto assignment = [](const fast::Node* node) {
+    auto* statement = node->As<fast::ExpressionStatement>();
+    return statement != nullptr
+               ? statement->expression->As<fast::AssignmentExpression>()
+               : nullptr;
+  };
+  for (const Sample& sample : samples) {
+    fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+      if (auto* outer = node->As<fast::AssignmentExpression>()) {
+        auto* inner = outer->right->As<fast::AssignmentExpression>();
+        chain = chain || inner != nullptr;
+        compound = compound ||
+                   (inner != nullptr && inner->op != fast::AssignOp::kAssign);
+      }
+      if (auto* block = node->As<fast::BlockStatement>()) {
+        // `a = v; b = v;` with the same variable v.
+        for (size_t i = 1; i < block->body.size(); i++) {
+          auto* first = assignment(block->body[i - 1]);
+          auto* second = assignment(block->body[i]);
+          if (first == nullptr || second == nullptr) {
+            continue;
+          }
+          auto* a = first->right->As<fast::Identifier>();
+          auto* b = second->right->As<fast::Identifier>();
+          sequence =
+              sequence || (a != nullptr && b != nullptr && a->name == b->name);
+        }
+      }
+      return true;
+    });
+  }
+  std::string missing = FirstMissing(
+      samples,
+      {"let s0", "var s0", "globalThis.g0 = ", "top = ", "function put0(p0)",
+       "function get0()", "for (let i0 = 0;", "if (", "let s0;", ".5", "-0",
+       "NaN", "%OptimizeFunctionOnNextCall(put0)",
+       "%OptimizeMaglevOnNextCall(get0)"});
+  if (missing.empty() && !(chain && compound && sequence)) {
+    missing = "no chained, compound or consecutive assignments";
+  }
+  checker->Check("SharedStore: writes one value to several variables",
+                 error.empty() && missing.empty() && samples.size() == 400,
+                 error.empty() ? missing : error);
+  tester->Configure({{"codegen.value.special_chance", 0.0}});
+  samples = tester->Generate("SharedStore", "", 100, &error, /*max_depth=*/0,
+                             /*natives=*/false);
+  checker->Check("SharedStore: emits no native call when natives=false",
+                 error.empty() && NoNatives(samples), error);
+
+  tester->Configure({{"generators.Assignment.chain_chance", 1.0},
+                     {"generators.Assignment.plain_chance", 1.0}});
+  samples =
+      tester->Generate("Assignment", "let a = 1;\nlet b = 2.5;\n", 50, &error);
+  bool chained = samples.size() == 50;
+  for (const Sample& sample : samples) {
+    auto* outer = assignment(sample.generated.back());
+    chained = chained && outer != nullptr &&
+              outer->right->Is<fast::AssignmentExpression>();
+  }
+  checker->Check("Assignment: chain_chance=1 writes two targets",
+                 chained && error.empty(), error);
+  CheckHidesEnclosingFunctions(tester, "SharedStore");
+
+  // The targets in a function are visible script-scope variables and
+  // properties of the global object, not local variables. The variables that
+  // control a loop are no targets.
+  tester->Configure({{"generators.SharedStore.visible_chance", 0.7}});
+  error.clear();
+  samples = tester->Run(
+      "for (var i = 0; i < 3; i++) {}\n"
+      "let w = 5;\nwhile (w > 0) { w--; }\n"
+      "let d = 5, limit = 0;\ndo { d--; } while (d > limit);\n"
+      "let free = 1;\nvar open = 2;\nfunction outer() {}\n",
+      300, &error,
+      [](fast::Program* root) {
+        auto* fn = root->body.back()->Cast<fast::FunctionDeclaration>();
+        return Builder::Slot{&fn->body->body, 0, fn->body};
+      },
+      [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
+        ctx.max_depth = 0;
+        return tester->generators().Find("SharedStore")->Generate(ctx, out);
+      });
+  std::set<std::string_view> targets;
+  bool locals = false;
+  for (const Sample& sample : samples) {
+    for (fast::Statement* statement : sample.generated) {
+      locals = locals || statement->Is<fast::VariableDeclaration>();
+      fast::Walk(statement, [&](fast::Node* node) {
+        auto* assignment = node->As<fast::AssignmentExpression>();
+        auto* id = assignment != nullptr
+                       ? assignment->left->As<fast::Identifier>()
+                       : nullptr;
+        if (id != nullptr) {
+          targets.insert(id->name);
+        }
+        return true;
+      });
+    }
+  }
+  checker->Check(
+      "SharedStore: writes only script-scope variables in a function",
+      error.empty() && samples.size() == 300 && !locals &&
+          targets.contains("free") && targets.contains("open"),
+      error);
+  checker->Check("SharedStore: does not write a variable that controls a loop",
+                 !targets.contains("i") && !targets.contains("w") &&
+                     !targets.contains("d") && !targets.contains("limit"));
+  tester->Configure({});
+}
+
 }  // namespace
 
 void RunShapeChecks(Checker* checker) {
@@ -884,6 +1005,7 @@ void RunShapeChecks(Checker* checker) {
   CheckClosureCalls(&tester);
   CheckSuperCopies(&tester);
   CheckResultCallees(&tester);
+  CheckSharedStores(&tester);
 }
 
 }  // namespace redline
