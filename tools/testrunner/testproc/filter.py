@@ -30,8 +30,11 @@ class StatusFileFilterProc(base.TestProcFilter):
     self._pass_fail_tests_mode = pass_fail_tests_mode
 
   def _filter(self, test):
+    if test.do_skip:
+      if test.test_config.verbose and (reason := test.skip_reason):
+        print(f'>>> Skipping {test} ({test.variant}): {reason}')
+      return True
     return (
-      test.do_skip or
       self._skip_slow(test.is_slow) or
       self._skip_pass_fail(test.is_pass_or_fail)
     )

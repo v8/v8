@@ -976,17 +976,22 @@
   'regress/wasm/regress-377620832': ['--drumbrake-exnref'],
   'regress/wasm/regress-410295354': ['--drumbrake-exnref'],
   'regress/wasm/regress-563427048': ['--drumbrake-exnref'],
+  'regress/wasm/regress-592557569': ['--drumbrake-exnref'],
   'regress/wasm/regress-593731968-exnref': ['--drumbrake-exnref'],
   'regress/wasm/regress-597906360*': ['--drumbrake-exnref'],
   'wasm/exnref*': ['--drumbrake-exnref'],
   'wasm/gc-casts-exnref': ['--drumbrake-exnref'],
   'wasm/js-wrapper-typechecks': ['--drumbrake-exnref'],
   'wasm/mixed-eh-invalid': ['--drumbrake-exnref'],
+  'wasm/try-table-call-source-positions': ['--drumbrake-exnref'],
   'wasm/turboshaft/regress-crbug-533179188': ['--drumbrake-exnref'],
   'wasm/wasm-inlining-catch-unreachable': ['--drumbrake-exnref'],
 }],
 
 ['variant == jitless', {
+  # Tests requesting unsupported Wasm interpreter flags are filtered by
+  # UNSUPPORTED_FLAGS_FOR_WASM_INTERPRETER in tools/testrunner/local/variants.py.
+
   # Skip tests that require Wasm experimental features not supported by the
   # Wasm interpreter, or that explicitly require compilation.
 
@@ -1022,21 +1027,6 @@
   'wasm/type-reflection*': [SKIP],
   'wasm/wasm-to-js-tierup': [SKIP],
 
-  # --wasm-memory-control
-  'wasm/memory-control': [SKIP],
-  'regress/wasm/regress-493307331': [SKIP],
-
-  # --wasm-acquire-release
-  'wasm/acq-rel-fence': [SKIP],
-  'wasm/acq-rel-load-and-store': [SKIP],
-  'wasm/acq-rel-rmw-operations': [SKIP],
-  'regress/wasm/regress-516102113': [SKIP],
-  'regress/wasm/regress-518131466': [SKIP],
-
-  # Modern EH tests that also require unsupported Wasm features.
-  'regress/wasm/regress-434008619': [SKIP],
-  'wasm/gc-casts-invalid': [SKIP],
-
   # Requires wide arithmetic, implicitly enabled by --wasm-staging.
   'wasm/legacy-eh-new-features-invalid': [SKIP],
 
@@ -1047,164 +1037,31 @@
   'wasm/extended-constants': [SKIP],
 
   # --wasm-stack-switching
-  'regress/wasm/regress-483269968': [SKIP],
   'regress/wasm/regress-v8-14471': [SKIP],
   'wasm/jspi*': [SKIP],
-  'wasm/growable-stacks': [SKIP],
-  'wasm/growable-stacks-simd': [SKIP],
-  'wasm/test-growable-tail-call-*': [SKIP],
-
-  # --wasm-growable-stacks
-  'regress/wasm/regress-421055121': [SKIP],
-  'regress/wasm/regress-513250424': [SKIP],
-  'regress/wasm/regress-520777574': [SKIP],
-  'regress/wasm/regress-588705201': [SKIP],
-
-  # --wasm-wasmfx
-  'regress/wasm/regress-455832038': [SKIP],
-  'regress/wasm/regress-473272199': [SKIP],
-  'regress/wasm/regress-488089242': [SKIP],
-  'regress/wasm/regress-489349562': [SKIP],
-  'regress/wasm/regress-493314948': [SKIP],
-  'regress/wasm/regress-493430818': [SKIP],
-  'regress/wasm/regress-493529579': [SKIP],
-  'regress/wasm/regress-493521637': [SKIP],
-  'regress/wasm/regress-557846268': [SKIP],
-  'regress/wasm/regress-586579761': [SKIP],
-  'regress/wasm/regress-587463515': [SKIP],
-  'regress/wasm/regress-wasmfx-unreachable-resume': [SKIP],
-  'sandbox/regress/regress-513487394': [SKIP],
-  'sandbox/regress/regress-513487394-switch': [SKIP],
-  'wasm/cont-bind': [SKIP],
-  'wasm/regress-496645739': [SKIP],
-  'wasm/regress-497667917': [SKIP],
-  'wasm/regress-498482620': [SKIP],
-  'wasm/regress-499719427': [SKIP],
-  'wasm/regress-507134091': [SKIP],
-  'wasm/regress-510084068': [SKIP],
-  'wasm/regress-wasmfx-exact-types': [SKIP],
-  'wasm/resume-throw': [SKIP],
-  'wasm/stack-switching*': [SKIP],
-  'wasm/table-set-non-function': [SKIP],
-  'wasm/wasmfx*': [SKIP],
 
   # --wasm-stringref
-  'regress/wasm/regress-324475066': [SKIP],
-  'regress/wasm/regress-324690505': [SKIP],
-  'regress/wasm/regress-330580823': [SKIP],
-  'regress/wasm/regress-336007398': [SKIP],
-  'regress/wasm/regress-390467420': [SKIP],
-  'regress/wasm/regress-399497254': [SKIP],
-  'regress/wasm/regress-497330272': [SKIP],
-  'regress/wasm/regress-511160771': [SKIP],
-  'regress/wasm/regress-516109051': [SKIP],
-  'regress/wasm/regress-565341967': [SKIP],
-  'regress/wasm/regress-585015796': [SKIP],
-  'regress/wasm/regress-crbug-1463232': [SKIP],
-  'regress/wasm/regress-crbug-1466312': [SKIP],
-  'regress/wasm/regress-v8-14710': [SKIP],
-  'wasm/gc-casts-from-any': [SKIP],
-  'wasm/reference-globals-import': [SKIP],
   'wasm/reference-table-js-interop': [SKIP],
-  'wasm/regress-467863659': [SKIP],
-  'wasm/stringref*': [SKIP],
-  'wasm/stringview-valuestack': [SKIP],
-  'wasm/turboshaft/instruction-selection': [SKIP],
 
   # --liftoff
   'regress/wasm/regress-1045737': [SKIP],
   'regress/wasm/regress-1046472': [SKIP],
   'regress/wasm/regress-1125951': [SKIP],
-  'regress/wasm/regress-1185464': [SKIP],
   'regress/wasm/regress-1220855': [SKIP],
   'regress/wasm/regress-14113': [SKIP],
   'regress/wasm/regress-14116': [SKIP],
   'regress/wasm/regress-14118': [SKIP],
   'regress/wasm/regress-14171': [SKIP],
-  'regress/wasm/regress-864509': [SKIP],
   'regress/wasm/regress-9017': [SKIP],
-  'regress/wasm/regress-350779988': [SKIP],
-  'regress/wasm/regress-353582136': [SKIP],
-  'regress/wasm/regress-353913485': [SKIP],
-  'regress/wasm/regress-366350772': [SKIP],
-  'regress/wasm/regress-397043084': [SKIP],
-  'regress/wasm/regress-523591366': [SKIP],
-  'wasm/atomic-add-workers': [SKIP],
-  'wasm/deopt/*': [SKIP],
   'wasm/enter-debug-state': [SKIP],
-  'wasm/liftoff-trap-handler': [SKIP],
   'wasm/streaming-trap-location': [SKIP],
-
-  # --wasm_lazy_compilation
-  'regress/wasm/regress-1016515': [SKIP],
-  'regress/wasm/regress-1161555': [SKIP],
-  'regress/wasm/regress-1180690': [SKIP],
-  'regress/wasm/regress-1184964': [SKIP],
-  'regress/wasm/regress-724851': [SKIP],
-  'regress/wasm/regress-7353': [SKIP],
-  'regress/wasm/regress-736584': [SKIP],
-  'regress/wasm/regress-739768': [SKIP],
-  'regress/wasm/regress-803427': [SKIP],
-  'regress/wasm/regress-803788': [SKIP],
-  'regress/wasm/regress-808012': [SKIP],
-  'regress/wasm/regress-817380': [SKIP],
-  'regress/wasm/regress-834619': [SKIP],
-  'regress/wasm/regress-956771*': [SKIP],
-  'regress/wasm/regress-1430858': [SKIP],
-  'regress/wasm/regress-441844767': [SKIP],
-  'wasm/code-flushing*': [SKIP],
-  'wasm/lazy-compilation': [SKIP],
-  'wasm/lazy-feedback-vector-allocation': [SKIP],
-  'wasm/regress-wasm-sourcemap-logging': [SKIP],
-  'wasm/serialize-lazy-module': [SKIP],
-  'wasm/test-serialization-with-lazy-compilation': [SKIP],
 
   # --wasm-lazy-validation
   'regress/wasm/regress-334687959': [SKIP],
   'regress/wasm/regress-441221187': [SKIP],
 
   # Wasm imported strings (just text-decoder or text-encoder)
-  'wasm/imported-strings-utf8': [SKIP],
-  'wasm/imported-strings-invalid': [SKIP],
-  'regress/wasm/regress-326156493': [SKIP],
-  'regress/wasm/regress-326260438': [SKIP],
   'regress/wasm/regress-326894018': [SKIP],
-  'regress/wasm/regress-327643791': [SKIP],
-
-  # --wasm-shared
-  'regress/wasm/regress-454276076': [SKIP],
-  'regress/wasm/regress-475896261': [SKIP],
-  'regress/wasm/regress-490877757': [SKIP],
-  'regress/wasm/regress-490877758': [SKIP],
-  'regress/wasm/regress-493088266': [SKIP],
-  'regress/wasm/regress-493171989': [SKIP],
-  'regress/wasm/regress-500181839': [SKIP],
-  'regress/wasm/regress-504716006': [SKIP],
-  'regress/wasm/regress-505117973': [SKIP],
-  'regress/wasm/regress-508336493': [SKIP],
-  'regress/wasm/regress-508691168': [SKIP],
-  'regress/wasm/regress-513364114': [SKIP],
-  'regress/wasm/regress-518229528': [SKIP],
-  'regress/wasm/regress-518240489': [SKIP],
-  'regress/wasm/regress-518872404': [SKIP],
-  'regress/wasm/regress-521064735': [SKIP],
-  'regress/wasm/regress-524830496': [SKIP],
-  'regress/wasm/regress-536581698': [SKIP],
-  'regress/wasm/regress-552026580': [SKIP],
-  'regress/wasm/regress-563068683': [SKIP],
-  'regress/wasm/regress-565565747': [SKIP],
-  'regress/wasm/regress-567624365': [SKIP],
-  'regress/wasm/regress-568629618': [SKIP],
-  'regress/wasm/regress-572399938': [SKIP],
-  'regress/wasm/regress-572627851': [SKIP],
-  'regress/wasm/regress-573866983': [SKIP],
-  'regress/wasm/regress-573974793': [SKIP],
-  'regress/wasm/regress-577318609': [SKIP],
-  'regress/wasm/regress-579967867': [SKIP],
-  'regress/wasm/regress-579967882': [SKIP],
-  'sandbox/regress/regress-594076759': [SKIP],
-  'wasm/shared-everything/*': [SKIP],
-  'wasm/subtyping-invalid': [SKIP],
 
   # --wasm-jspi
   'regress/wasm/regress-336358915': [SKIP],
@@ -1225,22 +1082,8 @@
   'regress/wasm/regress-567481597': [SKIP],
   'regress/wasm/regress-578382523-2': [SKIP],
   'regress/wasm/regress-578382734': [SKIP],
+  'regress/wasm/regress-593044916': [SKIP],
   'regress/wasm/regress-crbug-408253898': [SKIP],
-
-  # --wasm-fp16
-  'regress/wasm/regress-499027764': [SKIP],
-  'regress/wasm/regress-504612573': [SKIP],
-  'regress/wasm/regress-565847635': [SKIP],
-  'regress/wasm/regress-567911985': [SKIP],
-  'regress/wasm/regress-570433240': [SKIP],
-  'regress/wasm/regress-570433264': [SKIP],
-  'regress/wasm/regress-573260377': [SKIP],
-  'regress/wasm/regress-simd-526303932': [SKIP],
-  'wasm/fp16-load-mul': [SKIP],
-  'wasm/fp16-oob-trap': [SKIP],
-  'wasm/fp16-store': [SKIP],
-  'wasm/simd-revec-f16-qfma-extract': [SKIP],
-  'wasm/simd-fp16': [SKIP],
 
   # --wasm-rab-integration
   'regress/wasm/regress-451144692': [SKIP],
@@ -1263,66 +1106,10 @@
   'wasm/shared-memory-resizable-buffer-errors': [SKIP],
 
   # --wasm-custom-descriptors
-  'regress/wasm/regress-433984397': [SKIP],
-  'regress/wasm/regress-435301441': [SKIP],
-  'regress/wasm/regress-435315689': [SKIP],
-  'regress/wasm/regress-436362279': [SKIP],
-  'regress/wasm/regress-436937141': [SKIP],
-  'regress/wasm/regress-443377612': [SKIP],
-  'regress/wasm/regress-446122633': [SKIP],
-  'regress/wasm/regress-446124893': [SKIP],
-  'regress/wasm/regress-447613211': [SKIP],
-  'regress/wasm/regress-448404198': [SKIP],
-  'regress/wasm/regress-452541294': [SKIP],
-  'regress/wasm/regress-457106696': [SKIP],
   'regress/wasm/regress-513063392': [SKIP],
-  'regress/wasm/regress-525437482': [SKIP],
-  'regress/wasm/regress-561662099': [SKIP],
-  'regress/wasm/regress-563427048-*': [SKIP],
-  'regress/wasm/regress-567171844': [SKIP],
-  'regress/wasm/regress-571812798': [SKIP],
-  'regress/wasm/regress-572399718': [SKIP],
-  'regress/wasm/regress-573042748': [SKIP],
-  'regress/wasm/regress-573498301': [SKIP],
-  'regress/wasm/regress-573816513': [SKIP],
-  'regress/wasm/regress-573974794': [SKIP],
-  'regress/wasm/regress-574092327': [SKIP],
-  'regress/wasm/regress-574568994': [SKIP],
-  'regress/wasm/regress-574824670': [SKIP],
-  'regress/wasm/regress-576632193': [SKIP],
-  'regress/wasm/regress-577267579': [SKIP],
-  'regress/wasm/regress-577305505': [SKIP],
-  'regress/wasm/regress-585810594-custom-descriptors': [SKIP],
-  'regress/wasm/regress-586597800': [SKIP],
-  'regress/wasm/regress-588911899': [SKIP],
-  'wasm/custom-descriptors*': [SKIP],
-  'wasm/exact-types': [SKIP],
-  'wasm/gc-casts-branch': [SKIP],
-  'wasm/js-to-wasm': [SKIP],
-  'wasm/wasm-gc-js-roundtrip': [SKIP],
-
-  # --wasm-compact-imports
-  'wasm/compact-imports': [SKIP],
-
-  # --wasm-wide-arithmetic
-  'regress/wasm/regress-515525741': [SKIP],
-  'regress/wasm/regress-516102112-1': [SKIP],
-  'regress/wasm/regress-524854780': [SKIP],
-  'regress/wasm/regress-simd-520944504': [SKIP],
-  'wasm/wide-add': [SKIP],
-  'wasm/wide-arithmetic': [SKIP],
-
-  # --wasm-imported-strings-utf8
-  'regress/wasm/regress-525472599': [SKIP],
-  'regress/wasm/regress-593280939': [SKIP],
-
-  # --wasm-deopt
-  'regress/wasm/regress-363826217': [SKIP],
-  'regress/wasm/regress-364360260': [SKIP],
 
   # --enable-testing-opcode-in-wasm
   'regress/wasm/regress-377971725': [SKIP],
-  'regress/wasm/regress-426164352': [SKIP],
   'regress/wasm/regress-586580682': [SKIP],
 
   # Module serialization tests expect compilation
@@ -1331,7 +1118,6 @@
   'regress/wasm/regress-808848': [SKIP],
   'regress/wasm/regress-808980': [SKIP],
   'regress/wasm/regress-8896': [SKIP],
-  'wasm/compiled-module-serialization': [SKIP],
   'wasm/print-code': [SKIP],
   'wasm/regress-535877252-2': [SKIP], # Compiled-wrapper stack headroom.
 
@@ -1340,17 +1126,30 @@
   'maglev/regress-498199197': [SKIP],
   'regress/wasm/regress-361369297': [SKIP],
   'regress/wasm/regress-403308742': [SKIP],
-  'regress/wasm/regress-488943662': [SKIP],
-  'regress/wasm/regress-505124865': [SKIP], # --wasm-compilation-hints
   'regress/wasm/regress-511772679': [SKIP],
+  'regress/wasm/regress-590843763': [SKIP],  # Asserts %IsTurboFanFunction.
   'wasm/async-compile': [SKIP],
-  'wasm/compilation-hints/*': [SKIP],
-  'wasm/enter-and-leave-debug-state': [SKIP],
   'wasm/log-code-after-post-message': [SKIP],
   'wasm/multiple-code-spaces': [SKIP],
-  'wasm/recognize-imports': [SKIP],
-  'wasm/wasm-code-coverage': [SKIP],
   'wasm/wrapper-compilation': [SKIP],
+
+  # Tests that request Liftoff or deopts and pass or time out instead of
+  # failing as expected.
+  'regress/wasm/regress-1185464': [SKIP],
+  'regress/wasm/regress-350779988': [SKIP],
+  'regress/wasm/regress-353582136': [SKIP],
+  'regress/wasm/regress-353913485': [SKIP],
+  'regress/wasm/regress-363826217': [SKIP],
+  'regress/wasm/regress-364360260': [SKIP],
+  'regress/wasm/regress-366350772': [SKIP],
+  'regress/wasm/regress-397043084': [SKIP],
+  'regress/wasm/regress-523591366': [SKIP],
+  'regress/wasm/regress-864509': [SKIP],
+  'wasm/atomic-add-workers': [SKIP],
+  'wasm/deopt/*': [SKIP],
+  'wasm/liftoff-memory-index-high-word': [SKIP],
+  'wasm/liftoff-trap-handler': [SKIP],
+  'wasm/tier-up-stale-liftoff-frame': [SKIP],
 
   # Tests that expect different profiling samples.
   'regress/wasm/regress-574704749': [SKIP],
@@ -1389,15 +1188,6 @@
   'turbolev/regress-477658238': [SKIP],
 
   # --wasm-js-interop
-  'regress/wasm/regress-470127856': [SKIP],
-  'regress/wasm/regress-471380636': [SKIP],
-  'regress/wasm/regress-491696923': [SKIP],
-  'regress/wasm/regress-493521807': [SKIP],
-  'regress/wasm/regress-498814570': [SKIP],
-  'regress/wasm/regress-498818401': [SKIP],
-  'regress/wasm/regress-500113958': [SKIP],
-  'regress/wasm/regress-555812363': [SKIP],
-  'regress/wasm/regress-582479998': [SKIP],
 
   # The interpreter call stack contains an additional top frame if we throw a
   # type-mismatch exception before executing the Wasm function.

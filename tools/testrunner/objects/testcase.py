@@ -36,6 +36,8 @@ from testrunner.local import statusfile
 from testrunner.local.variants import INCOMPATIBLE_FLAGS_PER_VARIANT
 from testrunner.local.variants import INCOMPATIBLE_FLAGS_PER_BUILD_VARIABLE
 from testrunner.local.variants import INCOMPATIBLE_FLAGS_PER_EXTRA_FLAG
+from testrunner.local.variants import INCOMPATIBLE_FLAGS_FOR_WASM_INTERPRETER
+from testrunner.local.variants import UNSUPPORTED_FLAGS_FOR_WASM_INTERPRETER
 from testrunner.local.variants import negate_flag
 
 
@@ -102,6 +104,12 @@ FUZZING_FLAGS_IGNORING_CONTRADICTIONS = [
     "--allow-natives-for-differential-fuzzing",
 ]
 # LINT.ThenChange(/src/flags/flag-definitions.h:FuzzingImplications)
+
+# Flags enabling the Wasm interpreter on builds that include it.
+WASM_INTERPRETER_FLAGS = frozenset([
+    "--wasm-jitless",
+    "--wasm-jitless-if-available-for-testing",
+])
 
 def read_file(file):
   with open(file, encoding='ISO-8859-1') as f:
@@ -217,6 +225,23 @@ class TestCase(object):
       self._expected_outcomes = (
           self.expected_outcomes + [statusfile.PASS])
 
+  @staticmethod
+  def _normalize_flag(flag):
+    return flag.replace("_", "-").replace("--no-", "--no")
+
+  # Arguments after "--" are passed to the script rather than to V8. They are
+  # only excluded on request, since the contradiction checks in
+  # expected_outcomes have always considered them.
+  @classmethod
+  def _normalize_flags(cls, flags, stop_at_separator=False):
+    normalized = []
+    for flag in flags:
+      if stop_at_separator and flag == "--":
+        break
+      if flag.startswith("--"):
+        normalized.append(cls._normalize_flag(flag))
+    return normalized
+
   # TODO(jgruber): Due to flag contradiction logic complexity, we will never
   # fully match the v8 logic here. What we should do instead is simply ask v8
   # whether given flags produce a flag contradiction or not, and use that to
@@ -225,25 +250,12 @@ class TestCase(object):
   # after running flag contradiction logic.
   @property
   def expected_outcomes(self):
-    def is_flag(maybe_flag):
-      return maybe_flag.startswith("--")  # Best-effort heuristic.
-
-    # Filter to flags, e.g.: ["--foo", "3", "--bar"] -> ["--foo", "--bar"].
-    def filter_flags(normalized_flags):
-      return [f for f in normalized_flags if is_flag(f)];
-
-    def normalize_flag(flag):
-      return flag.replace("_", "-").replace("--no-", "--no")
-
-    def normalize_flags(flags):
-      return [normalize_flag(flag) for flag in filter_flags(flags)]
-
     def negate_flags(normalized_flags):
       negated = (negate_flag(f) for f in normalized_flags)
       return [f for f in negated if f is not None]
 
     def find_flag(conflicting_flag, flags):
-      conflicting_flag = normalize_flag(conflicting_flag)
+      conflicting_flag = self._normalize_flag(conflicting_flag)
       if conflicting_flag in flags:
         return conflicting_flag
       if conflicting_flag.endswith("*"):
@@ -266,7 +278,7 @@ class TestCase(object):
 
     def remove_flags_after(flags, flag):
       try:
-        pos = flags.index(normalize_flag(flag))
+        pos = flags.index(self._normalize_flag(flag))
       except:
         pass
       else:
@@ -275,8 +287,7 @@ class TestCase(object):
 
     # Flags can be ignored with respect to contradictions by passing
     # --flag-processing-mode=ignore-contradictions, which ignores subsequent
-    # flag contradictions; or by passing --allow-overwriting-for-next-flag,
-    # which ignores just the next flag. See FlagList::GetFlagProcessingMode.
+    # flag contradictions. See FlagList::GetFlagProcessingMode.
     def remove_ignored_flags(flags):
       # TODO(500181840): remove if/when --fuzzing no longer influences the flag
       # processing mode.
@@ -289,11 +300,11 @@ class TestCase(object):
     if not self._checked_flag_contradictions:
       self._checked_flag_contradictions = True
 
-      test_flags = remove_ignored_flags(normalize_flags(self.get_flags()))
+      test_flags = remove_ignored_flags(self._normalize_flags(self.get_flags()))
       test_flags_without_extra = remove_ignored_flags(
-          normalize_flags(self.get_flags_without_extra()))
+          self._normalize_flags(self.get_flags_without_extra()))
       extra_flags = remove_ignored_flags(
-          normalize_flags(self._get_extra_flags()))
+          self._normalize_flags(self._get_extra_flags()))
 
       # Contradiction: flags contains both a flag --foo and its negation --no-foo.
       check_flags(negate_flags(test_flags), test_flags, "Flag negations")
@@ -316,6 +327,12 @@ class TestCase(object):
             check_flags(
                 flags, test_flags,
                 "INCOMPATIBLE_FLAGS_PER_BUILD_VARIABLE[\"" + var + "\"]")
+
+      # Contradiction: flags are incompatible with the Wasm interpreter.
+      if (self.suite.statusfile.variables.get('has_wasm_interpreter') and
+          any(flag in test_flags for flag in WASM_INTERPRETER_FLAGS)):
+        check_flags(INCOMPATIBLE_FLAGS_FOR_WASM_INTERPRETER, test_flags,
+                    "INCOMPATIBLE_FLAGS_FOR_WASM_INTERPRETER")
 
       # Contradiction: flags passed through --extra-flags are incompatible with
       # other test flags.
@@ -351,8 +368,25 @@ class TestCase(object):
 
   @property
   def do_skip(self):
-    return (statusfile.SKIP in self._statusfile_outcomes and
-            not self.test_config.run_skipped)
+    return (not self.test_config.run_skipped and
+            (statusfile.SKIP in self._statusfile_outcomes or
+             self.skip_reason is not None))
+
+  @property
+  def skip_reason(self):
+    status = self.suite.statusfile
+    if status is None or not status.variables.get('has_wasm_interpreter',
+                                                  False):
+      return None
+
+    flags = set(
+        self._normalize_flags(self.get_flags(), stop_at_separator=True))
+    if flags.isdisjoint(WASM_INTERPRETER_FLAGS):
+      return None
+    for flag in UNSUPPORTED_FLAGS_FOR_WASM_INTERPRETER:
+      if flag in flags:
+        return f'{flag} is not supported by the Wasm interpreter'
+    return None
 
   @property
   def is_heavy(self):

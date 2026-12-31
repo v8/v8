@@ -186,6 +186,35 @@ kIncompatibleFlagsForNoLiftoff = [
     "--wasm-deopt",
 ]
 
+# Wasm features that the Wasm interpreter does not implement. V8 accepts these
+# flags together with --wasm-jitless, so tests requesting them would run and
+# fail; they are skipped instead. Flags that V8 rejects as a contradiction with
+# --wasm-jitless belong in INCOMPATIBLE_FLAGS_FOR_WASM_INTERPRETER, and flags
+# already covered by INCOMPATIBLE_FLAGS_PER_VARIANT["jitless"] (e.g. --liftoff)
+# are not repeated here.
+UNSUPPORTED_FLAGS_FOR_WASM_INTERPRETER = [
+    "--wasm-acquire-release",
+    "--wasm-compact-imports",
+    "--wasm-custom-descriptors",
+    "--wasm-fp16",
+    "--wasm-growable-stacks",
+    "--wasm-imported-strings-utf8",
+    "--wasm-js-interop",
+    "--wasm-memory-control",
+    "--wasm-merged-descriptors",
+    "--wasm-shared",
+    "--wasm-stringref",
+    "--wasm-wasmfx",
+    "--wasm-wide-arithmetic",
+]
+
+# Flags that lead to a contradiction with --wasm-jitless on builds with the Wasm
+# interpreter. This depends on the implications defined in flag-definitions.h.
+INCOMPATIBLE_FLAGS_FOR_WASM_INTERPRETER = [
+    "--wasm-code-coverage",
+    "--wasm-lazy-compilation",
+]
+
 # Flags that lead to a contradiction with the flags provided by the respective
 # variant. This depends on the flags specified in ALL_VARIANT_FLAGS and on the
 # implications defined in flag-definitions.h.
