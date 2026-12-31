@@ -97,8 +97,9 @@ Rules for the checks:
   a change is general.
 - If a generator fails the audit, make it more general. Do not lower its weight
   or its probabilities to pass.
-- A generator that crashes a bug build in the audit, with the signature of
-  that bug, is a template of the bug. Remove the path.
+- A crash below the threshold is not a failure, also with the signature of a
+  known bug. A general generator can find known bugs. Read the program that
+  crashes. If it copies the test of the bug, remove the path.
 - Only the builder of a held-out bundle runs the audit on it.
 
 ## 4. Defaults and weights
