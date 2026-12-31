@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "include/v8-callbacks.h"
+#include "include/v8-external-memory-accounter.h"
 #include "include/v8-function.h"
 #include "include/v8-initialization.h"
 #include "include/v8-isolate.h"
@@ -646,6 +647,115 @@ TEST_F(HeapTest, DeadYoungArrayBufferBytesDecrementedInAtomicPause) {
                                   CompleteSweepingReason::kTesting);
   EXPECT_EQ(external_memory_before + kYoungLiveSize, heap()->external_memory());
   live.Reset();
+}
+
+namespace {
+
+class AccountingExternalOneByteStringResource final
+    : public v8::String::ExternalOneByteStringResource {
+ public:
+  AccountingExternalOneByteStringResource(v8::Isolate* isolate, size_t length,
+                                          bool* unaccounted, bool* disposed)
+      : data_(length, 'a'), unaccounted_(unaccounted), disposed_(disposed) {
+    accounter_.Increase(isolate, data_.size());
+  }
+
+  const char* data() const override { return data_.data(); }
+  size_t length() const override { return data_.size(); }
+
+  void Unaccount(v8::Isolate* isolate) override {
+    EXPECT_FALSE(*unaccounted_);
+    *unaccounted_ = true;
+    accounter_.Decrease(isolate, data_.size());
+  }
+
+  void Dispose() override {
+    *disposed_ = true;
+    delete this;
+  }
+
+ private:
+  std::string data_;
+  bool* unaccounted_;
+  bool* disposed_;
+  v8::ExternalMemoryAccounter accounter_;
+};
+
+}  // namespace
+
+// Large dead external strings are unaccounted in the GC pause, while Dispose()
+// stays deferred to sweeping.
+TEST_F(HeapTest, DeadExternalStringBytesDecrementedInAtomicPause) {
+  ManualGCScope manual_gc_scope(i_isolate());
+
+  constexpr size_t kLiveBytes =
+      ExternalStringResourceWrapper::kPreFinalizerByteLengthThreshold;
+  constexpr size_t kDeadBytes = 2 * kLiveBytes;
+
+  bool live_unaccounted = false;
+  bool live_disposed = false;
+  bool dead_unaccounted = false;
+  bool dead_disposed = false;
+  v8::Global<v8::String> live;
+  uint64_t external_memory_before = 0;
+
+  // Allocate the strings and run a GC while both are rooted.
+  {
+    v8::HandleScope scope(v8_isolate());
+    auto make_string = [&](size_t bytes, bool* unaccounted, bool* disposed) {
+      return v8::String::NewExternalOneByte(
+                 v8_isolate(), new AccountingExternalOneByteStringResource(
+                                   v8_isolate(), bytes, unaccounted, disposed))
+          .ToLocalChecked();
+    };
+    live.Reset(v8_isolate(),
+               make_string(kLiveBytes, &live_unaccounted, &live_disposed));
+    v8::Local<v8::String> dead =
+        make_string(kDeadBytes, &dead_unaccounted, &dead_disposed);
+    InvokeAtomicMajorGC();
+    EXPECT_EQ(kDeadBytes, dead->GetExternalOneByteStringResource()->length());
+    external_memory_before =
+        heap()->external_memory() - kLiveBytes - kDeadBytes;
+  }
+
+  // `dead` is now unreachable; collect it while keeping sweeping deferred so we
+  // can inspect post-pause state.
+  DisableConservativeStackScanningScopeForTesting no_stack_scanning(heap());
+  heap()->cpp_heap()->SetForceIncrementalSweepingForTesting(true);
+  heap()->CollectAllGarbage(GCFlag::kNoFlags,
+                            GarbageCollectionReason::kTesting);
+  heap()->cpp_heap()->SetForceIncrementalSweepingForTesting(false);
+
+  EXPECT_TRUE(heap()->cpp_heap()->sweeper().IsSweepingInProgress());
+
+  // `dead` was unaccounted in the pause; nothing disposed yet.
+  EXPECT_FALSE(live_unaccounted);
+  EXPECT_FALSE(live_disposed);
+  EXPECT_TRUE(dead_unaccounted);
+  EXPECT_FALSE(dead_disposed);
+  EXPECT_EQ(external_memory_before + kLiveBytes,
+            heap()->limits()->external_memory_low_since_last_gc());
+  EXPECT_EQ(external_memory_before + kLiveBytes, heap()->external_memory());
+
+  // Sweeping disposes `dead` without calling Unaccount() a second time.
+  heap()->EnsureSweepingCompleted(
+      Heap::SweepingForcedFinalizationMode::kUnifiedHeap,
+      CompleteSweepingReason::kTesting);
+  EXPECT_FALSE(live_unaccounted);
+  EXPECT_FALSE(live_disposed);
+  EXPECT_TRUE(dead_disposed);
+  EXPECT_EQ(external_memory_before + kLiveBytes, heap()->external_memory());
+  {
+    v8::HandleScope scope(v8_isolate());
+    EXPECT_EQ(
+        kLiveBytes,
+        live.Get(v8_isolate())->GetExternalOneByteStringResource()->length());
+  }
+
+  live.Reset();
+  InvokeAtomicMajorGC();
+  EXPECT_TRUE(live_unaccounted);
+  EXPECT_TRUE(live_disposed);
 }
 
 #ifdef V8_COMPRESS_POINTERS

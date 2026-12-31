@@ -7,6 +7,7 @@
 #include "absl/functional/overload.h"
 #include "hwy/highway.h"
 #include "include/cppgc/allocation.h"
+#include "include/cppgc/prefinalizer.h"
 #include "include/v8-cppgc.h"
 #include "include/v8config.h"
 #include "src/base/small-vector.h"
@@ -2102,27 +2103,57 @@ ExternalStringResourceWrapper* ExternalStringResourceWrapper::New(
 void ExternalStringResourceWrapper::SetResource(
     Isolate* isolate, v8::String::ExternalStringResourceBase* resource) {
   DCHECK_NOT_NULL(resource);
-  DCHECK_NULL(resource_);
+  DCHECK_NULL(resource_.GetPointerWithKnownPayload(kAccounted));
   DCHECK_EQ(isolate, Heap::IsolateForCppHeapFinalizers(this));
-  resource_ = resource;
+  resource_.Update(resource, kAccounted);
   // ByteLength() calls the embedder's length(), which must not allocate.
   DisallowGarbageCollection no_gc;
-  isolate->heap()->IncrementExternalStringBytes(resource->ByteLength());
+  const size_t byte_length = resource->ByteLength();
+  isolate->heap()->IncrementExternalStringBytes(byte_length);
+  // Unaccount large dead resources via a pre-finalizer in the atomic pause so
+  // GC limits don't count them as live; don't do it for small strings to skip
+  // per-object pre-finalizer memory and scan overhead.
+  if (byte_length >= kPreFinalizerByteLengthThreshold) {
+    cppgc::internal::PrefinalizerRegistration(
+        this, &ExternalStringResourceWrapper::PreFinalize);
+  }
 }
 
 ExternalStringResourceWrapper::~ExternalStringResourceWrapper() {
   // No-op if a resource was never attached.
-  if (!resource_) return;
+  v8::String::ExternalStringResourceBase* resource = resource_.GetPointer();
+  if (!resource) return;
+  DisallowGarbageCollection no_gc;
+  if (!is_unaccounted()) {
+    UnaccountResource();
+  }
+  resource->Dispose();
+}
+
+// static
+bool ExternalStringResourceWrapper::PreFinalize(
+    const cppgc::LivenessBroker& liveness_broker, void* object) {
+  auto* self = static_cast<ExternalStringResourceWrapper*>(object);
+  if (liveness_broker.IsHeapObjectAlive(self)) return false;
+  self->UnaccountResource();
+  return true;
+}
+
+void ExternalStringResourceWrapper::UnaccountResource() {
+  SBXCHECK(!is_unaccounted());
+  v8::String::ExternalStringResourceBase* resource =
+      resource_.GetPointerWithKnownPayload(kAccounted);
+  DCHECK_NOT_NULL(resource);
+  resource_.SetPayload(kUnaccounted);
   // Null once the CppHeap is detached, e.g. in its final GC during the
   // isolate's teardown.
   Isolate* isolate = Heap::IsolateForCppHeapFinalizers(this);
   // The embedder callbacks must not allocate on the V8 heap.
   DisallowGarbageCollection no_gc;
   if (isolate) {
-    isolate->heap()->DecrementExternalStringBytes(resource_->ByteLength());
+    isolate->heap()->DecrementExternalStringBytes(resource->ByteLength());
   }
-  resource_->Unaccount(reinterpret_cast<v8::Isolate*>(isolate));
-  resource_->Dispose();
+  resource->Unaccount(reinterpret_cast<v8::Isolate*>(isolate));
 }
 
 int ExternalString::ExternalPayloadSize() const {

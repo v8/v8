@@ -15,6 +15,7 @@
 #include "simdutf.h"
 #include "src/base/bits.h"
 #include "src/base/export-template.h"
+#include "src/base/pointer-with-payload.h"
 #include "src/base/small-vector.h"
 #include "src/base/strings.h"
 #include "src/common/globals.h"
@@ -31,6 +32,10 @@
 
 // Has to be the last include (doesn't have include guards):
 #include "src/objects/object-macros.h"
+
+namespace cppgc {
+class LivenessBroker;
+}  // namespace cppgc
 
 namespace v8::internal {
 
@@ -1268,13 +1273,20 @@ struct ObjectTraits<SlicedString> {
 class V8_EXPORT_PRIVATE ExternalStringResourceWrapper final
     : public cppgc::GarbageCollected<ExternalStringResourceWrapper> {
  public:
+  // Unaccount large external strings in the atomic pause so GC limits don't
+  // treat them as live; don't do it for small strings to skip the overhead.
+  static constexpr size_t kPreFinalizerByteLengthThreshold = 256 * KB;
+
   // Allocates a wrapper that doesn't own a resource yet.
   static ExternalStringResourceWrapper* New(Isolate* isolate);
 
   // Disposes the resource, if one was attached.
   ~ExternalStringResourceWrapper();
 
-  v8::String::ExternalStringResourceBase* resource() const { return resource_; }
+  v8::String::ExternalStringResourceBase* resource() const {
+    SBXCHECK(!is_unaccounted());
+    return resource_.GetPointerWithKnownPayload(kAccounted);
+  }
 
   // Takes over the ownership of `resource` and accounts its payload bytes.
   void SetResource(Isolate* isolate,
@@ -1283,8 +1295,18 @@ class V8_EXPORT_PRIVATE ExternalStringResourceWrapper final
   void Trace(cppgc::Visitor*) const {}
 
  private:
-  // The owned resource; null until attached.
-  v8::String::ExternalStringResourceBase* resource_ = nullptr;
+  static constexpr bool kAccounted = false;
+  static constexpr bool kUnaccounted = true;
+
+  static bool PreFinalize(const cppgc::LivenessBroker& liveness_broker,
+                          void* object);
+  void UnaccountResource();
+  bool is_unaccounted() const { return resource_.GetPayload() == kUnaccounted; }
+
+  // The owned resource (null until attached) and whether it was unaccounted.
+  // The bit is only set once dead, so live reads always see a plain pointer.
+  base::PointerWithPayload<v8::String::ExternalStringResourceBase, bool, 1>
+      resource_;
 };
 
 // TODO(leszeks): Build this out into a full V8 class.
