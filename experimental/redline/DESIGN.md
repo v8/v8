@@ -345,6 +345,13 @@ Most of the other errors are in the same construct, in its parent or in a child 
 One program parses many strings, because a parse takes much less time than the start of a program. Each parse is in its own `try` block.
 Both components use the parse entry points of `generators/parse_sinks.h`: `eval`, the function constructors and the import of a `data:` URL.
 
+**Numbers that change.** `NumberFlow` (`generators/number_generators.cc`) makes a function whose loops and branches change local numbers. The value changes, and also the form: a Smi, a larger integer, -0, NaN or a fraction.
+The arguments and the start values are sometimes heap numbers with an integer, for example an element of a double array. Copies carry the numbers from one loop to another. The loops have 4 forms, and `break`, `continue` and `return` leave them between the statements. Operations such as `x | 0` keep the value, but check or change its form.
+The function writes these numbers into the state of builtin objects. Examples are the `lastIndex` of a RegExp, the length of an array and the size of a buffer. Builtins that read this state run later in the same function.
+The table `kNumberStates` has one row for each kind of object, with texts for the writes and the reads. The other reads are methods of the builtin model. To add a kind of object, add a row.
+The same numbers also go to plain uses that need another form of them, for example a double element, an int32 variable or a string (`kNumberUses`).
+If a builtin allocates memory or runs a loop for the number, all numbers of the function are small.
+
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.
 `adaptive` moves the weights toward the components with a higher recent yield (`core/adaptive_selector.h`).
 With `reward: edges`, the yield is new edges per target execution spent. These executions include the reruns, the minimizer tests and the crash triage of the results.

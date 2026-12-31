@@ -4520,7 +4520,12 @@ f()`tag`;
         continue;
       }
       std::string src = fast::Print(tree->root());
-      if (src.find("?.") != std::string::npos) {
+      // A generated argument can contain a valid optional chain.
+      if (detail.find("optional") != std::string::npos ||
+          src.find("super?.") != std::string::npos ||
+          src.find("new C?.") != std::string::npos ||
+          src.find("f?.(") != std::string::npos ||
+          src.find("f()?.") != std::string::npos) {
         ok = false;
         err = "forbidden optional call created: " + detail + "\n" + src;
       } else if (!accepts(src, &err)) {

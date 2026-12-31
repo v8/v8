@@ -15,6 +15,7 @@ namespace redline {
 // - copies of super()
 // - callees that are the result of a call
 // - one value that a function writes to several variables
+// - numbers that change, in the state of builtin objects
 void RunShapeChecks(Checker* checker);
 
 }  // namespace redline

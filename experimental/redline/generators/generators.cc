@@ -19,6 +19,7 @@
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/members.h"
 #include "experimental/redline/generators/module_generators.h"
+#include "experimental/redline/generators/number_generators.h"
 #include "experimental/redline/generators/sandbox_generators.h"
 #include "experimental/redline/generators/shapes_generators.h"
 #include "experimental/redline/generators/typing_generators.h"
@@ -8172,6 +8173,10 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
   }
   // Calls with late or unusual targets (call_generators.h).
   for (const ShapesGenerator& g : CallGenerators()) {
+    add(g.name, g.description, g.weight, g.requirements, g.fn);
+  }
+  // Numbers that change their form (number_generators.h).
+  for (const ShapesGenerator& g : NumberGenerators()) {
     add(g.name, g.description, g.weight, g.requirements, g.fn);
   }
   add("DynamicImport",

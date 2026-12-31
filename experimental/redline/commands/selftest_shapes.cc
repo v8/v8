@@ -1066,6 +1066,196 @@ void CheckEarlyErrors(ShapeTester* tester) {
   tester->Configure({});
 }
 
+// --- numbers that change -----------------------------------------------------
+
+// The numbers from outside of the function, the copies and the operations that
+// keep a value.
+void CheckNumberForms(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  std::string error;
+  auto passes_literals = [&](double double_chance) {
+    tester->Configure({{"codegen.number_flow.double_chance", double_chance},
+                       {"generators.NumberFlow.large_chance", 0.0}});
+    const std::vector<Sample> samples =
+        tester->Generate("NumberFlow", "", 200, &error, /*max_depth=*/0);
+    return AnyHas(samples, "  f0(1") || AnyHas(samples, "  f0(~");
+  };
+  checker->Check("NumberFlow: passes integers as heap numbers",
+                 !passes_literals(1) && passes_literals(0.5) && error.empty(),
+                 error);
+
+  // The forms and the exits of the loops. A `continue` before `i0++` does not
+  // end.
+  tester->Configure({{"codegen.number_flow.exit_chance", 1.0},
+                     {"codegen.number_flow.nest_weight", 0.0}});
+  std::vector<Sample> samples =
+      tester->Generate("NumberFlow", "", 600, &error, /*max_depth=*/0);
+  std::string missing = FirstMissing(
+      samples, {"} while (++i0 < ", "while (i0 < ", "i0 = 0;; i0++) {",
+                "break;", "continue;", "return n"});
+  for (const Sample& sample : samples) {
+    const size_t loop = sample.source.find("while (i0 < ");
+    if (loop != std::string::npos && sample.source.find("continue", loop) <
+                                         sample.source.find("i0++", loop)) {
+      missing = "endless loop: " + sample.source;
+    }
+  }
+  checker->Check("NumberFlow: makes bounded loops of all forms",
+                 error.empty() && missing.empty(),
+                 error.empty() ? missing : error);
+  tester->Configure({});
+  // The third text is a copy at the start of an inner loop.
+  missing = FirstMissing(
+      tester->Generate("NumberFlow", "", 600, &error, /*max_depth=*/0),
+      {"f0(new Float64Array([", "let d0 = [", "i1++) {\n      n1 = n0",
+       "n0 = n1, n1 = n2;", "[n0, n1] = [n1, n0]", "n0 | 0;", "~~n", "- -n",
+       " * 1;", "Number(n", "Math.round(n", "n0 >>> 0", ", n0 = d0",
+       "const c0 = [", " = c0;", "break L0;", "continue L0;"});
+  checker->Check("NumberFlow: copies numbers and changes only their form",
+                 error.empty() && missing.empty(),
+                 error.empty() ? missing : error);
+}
+
+void CheckNumberFlow(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  std::string error;
+  tester->Configure({});
+  std::vector<Sample> samples = tester->Generate("NumberFlow", "", 600, &error);
+  std::string missing = FirstMissing(
+      samples,
+      {".lastIndex = n", ".length = n", ".resize(n", ".grow(n", ".setTime(n",
+       ".take(n", ".stackTraceLimit = n", ".message = n", "{value: n",
+       "new DataView(o0.buffer", ".value = n", "Array.prototype.", "NaN",
+       "4294967295", "2147483648", "= -n0", "%OptimizeFunctionOnNextCall(f0)",
+       "%OptimizeMaglevOnNextCall(f0)"});
+  checker->Check("NumberFlow: writes numbers into the state of objects",
+                 error.empty() && missing.empty() && samples.size() == 600,
+                 error.empty() ? missing : error);
+  tester->Configure({{"codegen.value.special_chance", 0.0}});
+  samples = tester->Generate("NumberFlow", "", 100, &error, /*max_depth=*/0,
+                             /*natives=*/false);
+  checker->Check("NumberFlow: emits no native call when natives=false",
+                 error.empty() && NoNatives(samples), error);
+  CheckHidesEnclosingFunctions(tester, "NumberFlow");
+  CheckNumberForms(tester);
+
+  // The plain uses. A function has 1 builtin state or more.
+  tester->Configure({{"generators.NumberFlow.plain_use_chance", 1.0}});
+  samples = tester->Generate("NumberFlow", "", 400, &error, /*max_depth=*/0);
+  missing = FirstMissing(
+      samples, {"'' + n", ".p = n", "[0] += n", "Object.is(n", " | 0;",
+                ".5 + n", "n1 = o0.p = n", "n0 = o0.p = n", ".lastIndex = n"});
+  tester->Configure({{"generators.NumberFlow.plain_use_chance", 1.0},
+                     {"generators.NumberFlow.max_objects", 1}});
+  samples = tester->Generate("NumberFlow", "", 200, &error, /*max_depth=*/0);
+  checker->Check("NumberFlow: has plain uses next to a builtin state",
+                 error.empty() && missing.empty() &&
+                     !AnyHas(samples, "'' + n") && !AnyHas(samples, "{p: n"),
+                 error.empty() ? missing : error);
+
+  // All statements of one use have the same number.
+  tester->Configure({{"generators.NumberFlow.shared_number_chance", 1.0},
+                     {"generators.NumberFlow.guard_chance", 0.0}});
+  samples = tester->Generate("NumberFlow", "", 200, &error, /*max_depth=*/0);
+  int pairs = 0;
+  bool same = true;
+  for (const Sample& sample : samples) {
+    // Two lines in a loop that write to o0 and o1.
+    const std::string& source = sample.source;
+    const size_t second = source.find("\n    o1");
+    const size_t first = source.rfind("\n    o0", second);
+    if (second == std::string::npos || first == std::string::npos ||
+        source.find('\n', first + 1) != second) {
+      continue;
+    }
+    const std::string line0 = source.substr(first, second - first);
+    const std::string line1 =
+        source.substr(second, source.find('\n', second + 1) - second);
+    bool common = false;
+    for (const char* number : {"n0", "n1", "n2", "n3"}) {
+      common = common || (line0.find(number) != std::string::npos &&
+                          line1.find(number) != std::string::npos);
+    }
+    pairs++;
+    same = same && common;
+  }
+  checker->Check("NumberFlow: one use writes one number to all objects",
+                 error.empty() && pairs > 10 && same, error);
+
+  // The largest number in a change.
+  auto largest = [&](double large_chance) {
+    tester->Configure({{"generators.NumberFlow.large_chance", large_chance}});
+    samples = tester->Generate("NumberFlow", "", 200, &error, /*max_depth=*/0);
+    double result = 0;
+    for (const Sample& sample : samples) {
+      fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+        auto* change = node->As<fast::AssignmentExpression>();
+        if (change != nullptr && fast::Print(change)[0] == 'n') {
+          fast::Walk(change, [&](fast::Node* part) {
+            auto* number = part->As<fast::NumericLiteral>();
+            result = std::max(result, number != nullptr ? number->value : 0);
+            return true;
+          });
+        }
+        return true;
+      });
+    }
+    return result;
+  };
+  bool only_small = largest(0) < 4096;
+  for (const Sample& sample : samples) {
+    if (!Has(sample, ".resize(")) continue;
+    // These operations make a large number from a negative one.
+    only_small = only_small && !Has(sample, "new Uint32Array([");
+    fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+      auto* change = node->As<fast::AssignmentExpression>();
+      if (change != nullptr) {
+        const std::string text = fast::Print(change);
+        only_small = only_small && (text[0] != 'n' ||
+                                    text.find(">>> 0") == std::string::npos);
+      }
+      return true;
+    });
+  }
+  checker->Check("NumberFlow: large_chance=0 makes only small numbers",
+                 only_small && error.empty(), error);
+  checker->Check("NumberFlow: allocates no memory for a large number",
+                 largest(1) > 4294967296.0 && error.empty() &&
+                     !AnyHas(samples, ".resize(") && !AnyHas(samples, ".grow("),
+                 error);
+
+  tester->Configure({{"codegen.number_flow.change_weight", 0},
+                     {"codegen.number_flow.copy_weight", 0},
+                     {"codegen.number_flow.keep_weight", 0},
+                     {"codegen.number_flow.use_weight", 0},
+                     {"codegen.number_flow.nest_weight", 0},
+                     {"codegen.number_flow.max_depth", 1},
+                     {"codegen.number_flow.max_steps", 16}});
+  samples = tester->Generate("NumberFlow", "", 50, &error, /*max_depth=*/0);
+  checker->Check("NumberFlow: zero step weights stay within max_depth",
+                 error.empty() && samples.size() == 50, error);
+
+  // A write in a loop, in a branch and in straight code. A read is after it.
+  tester->Configure({{"generators.NumberFlow.guard_chance", 0.0},
+                     {"generators.NumberFlow.max_objects", 1}});
+  samples = tester->Generate("NumberFlow", "", 600, &error, /*max_depth=*/0);
+  missing =
+      FirstMissing(samples, {"i0++) {\n    o0", "} else {\n    o0", "\n  o0"});
+  for (const Sample& sample : samples) {
+    const size_t end =
+        sample.source.find("\n  return ", sample.source.find("function f0("));
+    const size_t write = sample.source.rfind("\n  o0", end);
+    if (write != std::string::npos &&
+        sample.source.rfind("o0", end) < write + 5) {
+      missing = "no read in: " + sample.source;
+    }
+  }
+  checker->Check("NumberFlow: writes on several paths and then reads",
+                 error.empty() && missing.empty(),
+                 error.empty() ? missing : error);
+  tester->Configure({});
+}
+
 }  // namespace
 
 void RunShapeChecks(Checker* checker) {
@@ -1081,6 +1271,7 @@ void RunShapeChecks(Checker* checker) {
   CheckResultCallees(&tester);
   CheckSharedStores(&tester);
   CheckEarlyErrors(&tester);
+  CheckNumberFlow(&tester);
 }
 
 }  // namespace redline
