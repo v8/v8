@@ -342,9 +342,9 @@ deps = {
     'url': Var('chromium_url') + '/external/github.com/google/benchmark.git' + '@' + 'a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c',
   },
   'third_party/fuzztest':
-    Var('chromium_url') + '/chromium/src/third_party/fuzztest.git' + '@' + 'de25cf66eb0c28761fd31dc30e6cfa222578f0e5',
+    Var('chromium_url') + '/chromium/src/third_party/fuzztest.git' + '@' + 'fa237fa046a4f992253c576f1909963426954a54',
   'third_party/fuzztest/src':
-    Var('chromium_url') + '/external/github.com/google/fuzztest.git' + '@' + '2b07cc305b30a2ebfc412e019704ff513299e6a5',
+    Var('chromium_url') + '/external/github.com/google/fuzztest.git' + '@' + 'fbeeaca2d806857ec32a21c6d4824f3f20cc1622',
   'third_party/googletest/src':
     Var('chromium_url') + '/external/github.com/google/googletest.git' + '@' + '784e0bed096412f1ce2e623283478ad0019411a8',
   'third_party/highway/src':
