@@ -351,6 +351,8 @@ The function writes these numbers into the state of builtin objects. Examples ar
 The table `kNumberStates` has one row for each kind of object, with texts for the writes and the reads. The other reads are methods of the builtin model. To add a kind of object, add a row.
 The same numbers also go to plain uses that need another form of them, for example a double element, an int32 variable or a string (`kNumberUses`).
 If a builtin allocates memory or runs a loop for the number, all numbers of the function are small.
+Some functions change the numbers with helper functions of a few operations. V8 has one type feedback for all callers of a function, and the program also calls the helpers with doubles, strings, oddballs, BigInts and objects.
+The compiler thus inlines operations with a wide feedback into loops with small numbers.
 
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.
 `adaptive` moves the weights toward the components with a higher recent yield (`core/adaptive_selector.h`).

@@ -69,6 +69,20 @@ REDLINE_TUNABLE(kFlowUseWeight, "codegen.number_flow.use_weight", 4, 0, 100,
                 "weight of a use of a number in a block");
 REDLINE_TUNABLE(kFlowNestWeight, "codegen.number_flow.nest_weight", 8, 0, 100,
                 "weight of a loop or a branch in a block");
+REDLINE_TUNABLE(kFlowMaxHelpers, "codegen.number_flow.max_helpers", 2, 1, 8,
+                "most helper functions of a function that uses them");
+REDLINE_TUNABLE(kFlowHelperChance, "codegen.number_flow.helper_chance", 0.8, 0,
+                1,
+                "probability that a second change in a block calls a helper "
+                "function, if the function has them");
+REDLINE_TUNABLE(kFlowNestedOperationChance,
+                "codegen.number_flow.nested_operation_chance", 0.25, 0, 0.5,
+                "probability that an operand in a helper function is another "
+                "operation");
+REDLINE_TUNABLE(kFlowHelperKeepChance, "codegen.number_flow.helper_keep_chance",
+                0.3, 0, 1,
+                "probability that an operand in a helper function is a "
+                "parameter after an operation that keeps its value");
 
 // Texts for expressions. NumberFlow::Fill() takes one of the alternatives, with
 // a # between them, and fills in these parts:
@@ -80,6 +94,9 @@ REDLINE_TUNABLE(kFlowNestWeight, "codegen.number_flow.nest_weight", 8, 0, 100,
 //   $V  $N after a kNumberKeeps           $T  a typed array constructor
 //   $C  a condition                       $O  the text of the caller
 //   $I  the counter of the inner loop     $J  a number of iterations
+//   $H  a helper function                 $F  a call of a helper function
+//   $Y  an operand in a helper function   $Z  the same or a literal
+//   $W  a value of any kind
 
 // The numbers of one function. Each kind also has the numbers of the kinds
 // before it. A builtin that allocates memory or runs a loop for a number needs
@@ -131,6 +148,32 @@ constexpr std::string_view kNumberKeeps =
 
 constexpr std::string_view kNumberConditions =
     "$N#$X#$N < $X#$N > $L#$N === $X#$X >= $K#$X != $K";
+
+// The changes with a helper function.
+constexpr std::string_view kHelperChanges =
+    "$N = $F#$N = $F#$N += $F#$E = $F#$N = $F | 0#$N = $C ? $F : $X";
+constexpr std::string_view kHelperCalls =
+    "$H($N, $X)#$H($N, $M)#$H($X, $N)#$H($N, $L)#$H($E, $N)";
+
+// The operations of a helper function. An operation with a string has a number
+// as its result, because a string in a sum grows fast in a loop.
+constexpr std::string_view kHelperOperations =
+    "$Y + $Z#$Y - $Z#$Y * $Z#$Y / $Z#$Y % $Z#$Y ** $Z#$Y | $Z#$Y & $Z#"
+    "$Y ^ $Z#$Y << $Z#$Y >> $Z#$Y >>> $Z#$Y < $Z#$Y >= $Z#$Y == $Z#$Y === $Z#"
+    "$V#$V#-$Y#~$Y#!$Y#$Y ? $Z : $Y#$Y || $Z#Math.max($Y, $Z)#"
+    "('' + $Y).length#+('' + $Y)#$F";
+
+// Calls of the helper function $O with values of other kinds. V8 has one type
+// feedback for all callers of a function. The feedback is thus also wide in the
+// code that the compiler inlines into the loops.
+constexpr std::string_view kWarmUps =
+    "[$W].forEach((w) => { try { $O(w, w); } catch {} })#"
+    "[$W, $W].forEach((w) => { try { $O(w, $D); } catch {} })#"
+    "[$W, $W].forEach((w) => { try { $O($D, w); } catch {} })#"
+    "[$W, $W, $W].forEach((w) => { try { $O(w, $W); } catch {} })";
+constexpr std::string_view kOtherValues =
+    "$K.5#$B#$D#-0#NaN#undefined#null#true#$S#'$K'#$Kn#"
+    "{valueOf() { return $L; }}";
 
 // Loops with the counter $O. A function gives the parser a place for the
 // statements. A `continue` must not skip the statement in the body, because it
@@ -218,7 +261,8 @@ class NumberFlow {
   void Nest(GenContext& at, bool loop, int depth, const Use& use,
             Statements* out) {
     if (!loop) {
-      Expression* condition = Fill("$C");
+      Expression* condition =
+          Fill(!helpers_.empty() && r_.Coin() ? "$F" : "$C");
       Statement* consequent = Block(at, loop, depth, use);
       Statement* alternate = r_.Coin() ? Block(at, loop, depth, use) : nullptr;
       out->push_back(mk::If(t_, condition, consequent, alternate));
@@ -242,6 +286,25 @@ class NumberFlow {
   }
 
   const std::vector<std::string_view>& params() const { return params_; }
+  const std::vector<std::string_view>& helpers() const { return helpers_; }
+
+  // Appends small functions with a few operations. The changes and the
+  // conditions of the numbers call them.
+  void DeclareHelpers(Statements* out) {
+    const int64_t count = r_.Range(1, kFlowMaxHelpers.AsInt());
+    for (int64_t i = 0; i < count; i++) {
+      NumberFlow helper(function_);
+      helper.params_ = helper.numbers_ = {"x", "y"};
+      if (r_.Coin()) {
+        std::swap(helper.params_.front(), helper.params_.back());
+      }
+      helper.helpers_ = helpers_;
+      Statement* result = mk::Return(t_, helper.Fill(kHelperOperations));
+      const std::string_view name = function_.builder.FreshName("h");
+      out->push_back(mk::FunctionDecl(t_, name, {"x", "y"}, {result}));
+      helpers_.push_back(name);
+    }
+  }
 
   // Arguments for a call of the function. A later call changes the value or the
   // form of some of them.
@@ -316,8 +379,11 @@ class NumberFlow {
                                     kFlowNestWeight()})
                      : r_.Weighted({kFlowChangeWeight(), kFlowCopyWeight(),
                                     kFlowKeepWeight(), kFlowUseWeight()});
-      const std::string_view texts[] = {OfKind(kNumberChanges), kNumberCopies,
-                                        "$N = $V#$M = $V#$O = $N, $N = $O"};
+      const bool call =
+          !helpers_.empty() && (i == change || r_.Chance(kFlowHelperChance()));
+      const std::string_view texts[] = {
+          call ? kHelperChanges : OfKind(kNumberChanges), kNumberCopies,
+          "$N = $V#$M = $V#$O = $N, $N = $O"};
       if (step < std::size(texts)) {
         statements.push_back(
             mk::ExprStmt(t_, Fill(texts[step], /*object=*/Element())));
@@ -388,6 +454,18 @@ class NumberFlow {
                                              : std::string(r_.Pick(names));
   }
 
+  // The next parameter of the helper function or another operation.
+  std::string HelperOperand() {
+    if (r_.Chance(kFlowNestedOperationChance())) {
+      return "(" + Text(kHelperOperations) + ")";
+    }
+    std::swap(params_.front(), params_.back());
+    const std::string operand(params_.back());
+    return r_.Chance(kFlowHelperKeepChance())
+               ? "(" + Text(kNumberKeeps, operand) + ")"
+               : operand;
+  }
+
   std::string Text(std::string_view texts, std::string_view object = {},
                    std::string_view number = {}) {
     std::vector<std::string_view> alternatives;
@@ -456,6 +534,21 @@ class NumberFlow {
         case 'K':
           source += Integer(0, kFlowMaxSmall.AsInt());
           break;
+        case 'H':
+          source += r_.Pick(helpers_);
+          break;
+        case 'F':
+          source += helpers_.empty() ? Operand() : Text(kHelperCalls);
+          break;
+        case 'Y':
+          source += HelperOperand();
+          break;
+        case 'Z':
+          source += r_.Index(3) == 0 ? Literal() : HelperOperand();
+          break;
+        case 'W':
+          source += Text(kOtherValues);
+          break;
         case 'S':
           source += Print(CodeGen(function_).String());
           break;
@@ -483,6 +576,7 @@ class NumberFlow {
   bool can_be_large_ = true;
   std::vector<std::string_view> params_;
   std::vector<std::string_view> numbers_;
+  std::vector<std::string_view> helpers_;
   std::vector<std::string_view> constants_;
   std::vector<Loop> loops_;             // around this position
   std::vector<std::string> elements_;   // `d0`, `d0.p` or `d0[`
@@ -505,6 +599,13 @@ REDLINE_TUNABLE(kNumberFlowIntegerChance,
                 "generators.NumberFlow.integer_chance", 0.5, 0, 1,
                 "probability that the literals of a function with small "
                 "numbers are integers");
+REDLINE_TUNABLE(kNumberFlowHelperChance, "generators.NumberFlow.helper_chance",
+                0.5, 0, 1,
+                "probability that the function changes its numbers with helper "
+                "functions whose type feedback has other types");
+REDLINE_TUNABLE(kNumberFlowHelperPlainUseChance,
+                "generators.NumberFlow.helper_plain_use_chance", 0.7, 0, 1,
+                "plain_use_chance for all objects of such a function");
 REDLINE_TUNABLE(kNumberFlowWriteChance, "generators.NumberFlow.write_chance",
                 0.5, 0, 1,
                 "probability that a use writes the state again instead of a "
@@ -627,6 +728,8 @@ constexpr NumberState kNumberUses[] = {
 // numbers into the state of builtin objects, and builtins that read this state
 // run later in the same function. The numbers also have plain uses. The program
 // optimizes the function.
+// Some functions change the numbers with helper functions. Then the literals
+// are small, but the type feedback of the operations has other types.
 bool GenNumberFlow(GenContext& ctx, CodeGen& cg, Statements* out) {
   Random& r = ctx.rng();
   Tree* t = ctx.tree();
@@ -641,13 +744,15 @@ bool GenNumberFlow(GenContext& ctx, CodeGen& cg, Statements* out) {
     bool written;
   };
   std::vector<Object> objects;
+  const bool helpers = r.Chance(kNumberFlowHelperChance());
   const NumberKind kind =
-      r.Chance(kNumberFlowLargeChance())     ? NumberKind::kLarge
-      : r.Chance(kNumberFlowIntegerChance()) ? NumberKind::kInteger
-                                             : NumberKind::kSmall;
+      !helpers && r.Chance(kNumberFlowLargeChance()) ? NumberKind::kLarge
+      : r.Chance(kNumberFlowIntegerChance())         ? NumberKind::kInteger
+                                                     : NumberKind::kSmall;
+  // The result of a helper function can be large.
   std::vector<const NumberState*> states;
   for (const NumberState& state : kNumberStates) {
-    if (kind != NumberKind::kLarge || !state.small) {
+    if ((!helpers && kind != NumberKind::kLarge) || !state.small) {
       states.push_back(&state);
     }
   }
@@ -655,7 +760,9 @@ bool GenNumberFlow(GenContext& ctx, CodeGen& cg, Statements* out) {
   const int64_t count = r.Range(1, kNumberFlowMaxObjects.AsInt());
   const int64_t builtin = r.Range(0, count - 1);
   for (int64_t i = 0; i < count; i++) {
-    const bool plain = i != builtin && r.Chance(kNumberFlowPlainUseChance());
+    const bool plain =
+        helpers ? r.Chance(kNumberFlowHelperPlainUseChance())
+                : i != builtin && r.Chance(kNumberFlowPlainUseChance());
     const NumberState& state =
         plain ? kNumberUses[r.Index(std::size(kNumberUses))] : *r.Pick(states);
     can_be_large = can_be_large && !state.small;
@@ -679,6 +786,9 @@ bool GenNumberFlow(GenContext& ctx, CodeGen& cg, Statements* out) {
     objects.push_back({&state, name, false});
   }
   flow.Declare(kind, can_be_large, out, &body);
+  if (helpers) {
+    flow.DeclareHelpers(out);
+  }
 
   auto write = [&](GenContext& at, Object& object, Statements* to,
                    std::string_view number = {}) {
@@ -738,14 +848,26 @@ bool GenNumberFlow(GenContext& ctx, CodeGen& cg, Statements* out) {
 
   const std::string_view fn = ctx.builder.FreshName("f");
   out->push_back(mk::FunctionDecl(t, fn, flow.params(), std::move(body)));
+  std::vector<std::string_view> prepared = flow.helpers();
+  prepared.push_back(fn);
+  bool first_round = true;
   EmitRounds(
       ctx, cg,
       {kNumberFlowOptimizeChance(), kNumberFlowTurbofanChance(),
        kNumberFlowMaxRounds.AsInt()},
-      fn, {fn},
+      fn, prepared,
       [&]() {
-        out->push_back(Guarded(
-            ctx, cg.Stmt(mk::Call(t, mk::Id(t, fn), flow.Arguments()))));
+        Statements round = {Guarded(
+            ctx, cg.Stmt(mk::Call(t, mk::Id(t, fn), flow.Arguments())))};
+        for (std::string_view helper : flow.helpers()) {
+          if (first_round || r.Coin()) {
+            const bool before = r.Coin();
+            Statement* warm = cg.Stmt(flow.Fill(kWarmUps, helper));
+            round.insert(before ? round.begin() : round.end(), warm);
+          }
+        }
+        first_round = false;
+        out->insert(out->end(), round.begin(), round.end());
       },
       out);
   ctx.Declare(fn, JsType::kFunction);
@@ -759,7 +881,8 @@ std::vector<ShapesGenerator> NumberGenerators() {
       {"NumberFlow",
        "function f(x) { let n = x, m; for (...) { m = n; n = n + d[i]; "
        "a.length = m | 0; a.push(v); } }: numbers that change, in the state of "
-       "builtin objects",
+       "builtin objects and as the results of helper functions with other type "
+       "feedback",
        1, kRecursive, GenNumberFlow},
   };
 }

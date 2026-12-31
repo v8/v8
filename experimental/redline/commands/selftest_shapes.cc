@@ -1068,6 +1068,58 @@ void CheckEarlyErrors(ShapeTester* tester) {
 
 // --- numbers that change -----------------------------------------------------
 
+// NumberFlow with helper functions whose type feedback has other types.
+void CheckWideFeedback(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  std::string error;
+  tester->Configure({{"generators.NumberFlow.helper_chance", 1.0},
+                     {"generators.NumberFlow.helper_plain_use_chance", 1.0},
+                     {"codegen.number_flow.helper_keep_chance", 0.5}});
+  std::vector<Sample> samples =
+      tester->Generate("NumberFlow", "", 800, &error, /*max_depth=*/0);
+  const std::string missing = FirstMissing(
+      samples, {"function h1(x, y)", "return h0(", "x + ", "x < ", "(x | 0)",
+                "Number(x)", "n0 = h0(", "if (h0(", "undefined", "valueOf() {",
+                "n]", "h0(w, w)", "%PrepareFunctionForOptimization(h0)"});
+  // Each helper function gets values of other kinds in the first round, and the
+  // literals in the changes of the numbers are small.
+  bool warm = samples.size() == 800;
+  bool narrow = true;
+  for (const Sample& sample : samples) {
+    for (std::string_view helper : {"h0(", "h1("}) {
+      const size_t declared = sample.source.find(helper);
+      const size_t used = sample.source.find("forEach");
+      warm = warm && (declared == std::string::npos ||
+                      sample.source.find(helper, used) != std::string::npos);
+    }
+    fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+      if (auto* loop = node->As<fast::ForStatement>()) {
+        fast::Walk(loop->body, [&](fast::Node* part) {
+          auto* number = part->As<fast::NumericLiteral>();
+          narrow = narrow && (number == nullptr || number->value < 4096);
+          return true;
+        });
+      }
+      return true;
+    });
+  }
+  checker->Check("NumberFlow: uses helper functions with wide type feedback",
+                 error.empty() && missing.empty() && warm && narrow,
+                 error.empty() ? missing : error);
+  tester->Configure({{"generators.NumberFlow.helper_chance", 1.0},
+                     {"generators.NumberFlow.helper_plain_use_chance", 0.0}});
+  samples = tester->Generate("NumberFlow", "", 200, &error);
+  checker->Check("NumberFlow: allocates no memory for the result of a helper",
+                 error.empty() && AnyHas(samples, ".lastIndex = n0") &&
+                     !AnyHas(samples, ".resize(") && !AnyHas(samples, ".grow("),
+                 error);
+  tester->Configure({{"generators.NumberFlow.helper_chance", 0.0}});
+  samples = tester->Generate("NumberFlow", "", 100, &error);
+  checker->Check("NumberFlow: helper_chance=0 makes no helper function",
+                 error.empty() && !AnyHas(samples, "function h0("), error);
+  tester->Configure({});
+}
+
 // The numbers from outside of the function, the copies and the operations that
 // keep a value.
 void CheckNumberForms(ShapeTester* tester) {
@@ -1139,13 +1191,15 @@ void CheckNumberFlow(ShapeTester* tester) {
   CheckHidesEnclosingFunctions(tester, "NumberFlow");
   CheckNumberForms(tester);
 
-  // The plain uses. A function has 1 builtin state or more.
-  tester->Configure({{"generators.NumberFlow.plain_use_chance", 1.0}});
+  // The plain uses. A function without helpers has 1 builtin state or more.
+  tester->Configure({{"generators.NumberFlow.plain_use_chance", 1.0},
+                     {"generators.NumberFlow.helper_chance", 0.0}});
   samples = tester->Generate("NumberFlow", "", 400, &error, /*max_depth=*/0);
   missing = FirstMissing(
       samples, {"'' + n", ".p = n", "[0] += n", "Object.is(n", " | 0;",
                 ".5 + n", "n1 = o0.p = n", "n0 = o0.p = n", ".lastIndex = n"});
   tester->Configure({{"generators.NumberFlow.plain_use_chance", 1.0},
+                     {"generators.NumberFlow.helper_chance", 0.0},
                      {"generators.NumberFlow.max_objects", 1}});
   samples = tester->Generate("NumberFlow", "", 200, &error, /*max_depth=*/0);
   checker->Check("NumberFlow: has plain uses next to a builtin state",
@@ -1253,7 +1307,7 @@ void CheckNumberFlow(ShapeTester* tester) {
   checker->Check("NumberFlow: writes on several paths and then reads",
                  error.empty() && missing.empty(),
                  error.empty() ? missing : error);
-  tester->Configure({});
+  CheckWideFeedback(tester);
 }
 
 }  // namespace
