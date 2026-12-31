@@ -13,6 +13,7 @@
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/core/weighted_selector.h"
 #include "experimental/redline/generators/api_generators.h"
+#include "experimental/redline/generators/call_generators.h"
 #include "experimental/redline/generators/codegen.h"
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/members.h"
@@ -2181,8 +2182,26 @@ REDLINE_TUNABLE(kFunctionCallDeclareChance,
                 "probability that the call result is bound to a variable "
                 "rather than discarded");
 
+REDLINE_TUNABLE(kFunctionCallClassChance,
+                "generators.FunctionCall.class_chance", 0.1, 0, 1,
+                "probability of a call without new of a visible class, in a "
+                "try statement, because a class constructor throws");
+REDLINE_TUNABLE(kFunctionCallClassMaxArgs,
+                "generators.FunctionCall.class_max_args", 2, 0, 16,
+                "most arguments of a call without new of a visible class");
+
 GEN(FunctionCall) {
   Random& r = ctx.rng();
+  if (cg.HasVariable(JsType::kClass) && r.Chance(kFunctionCallClassChance())) {
+    Expression* cls = cg.Variable(JsType::kClass);
+    Expression* call = CallInForm(
+        cg, RandomCallForm(r, /*construct=*/false), cls, cg.ObjectLike(),
+        cg.Arguments(0, kFunctionCallClassMaxArgs.AsInt()));
+    for (Statement* s : cg.DeclareGuarded(call, JsType::kUnknown)) {
+      Push(out, s);
+    }
+    return true;
+  }
   Identifier* callee = cg.Variable(JsType::kFunction);
   if (callee == nullptr && r.Chance(kFunctionCallUntypedCalleeChance())) {
     callee = cg.Variable(JsType::kUnknown);
@@ -2242,9 +2261,26 @@ REDLINE_TUNABLE(kConstructReflectChance, "generators.Construct.reflect_chance",
                 0.25, 0, 1,
                 "probability of emitting Reflect.construct with a newTarget");
 
+REDLINE_TUNABLE(kConstructFunctionChance,
+                "generators.Construct.function_chance", 0.1, 0, 1,
+                "probability of new or Reflect.construct on a visible "
+                "function, in a try statement, because an arrow, a method, an "
+                "async function or a generator is not a constructor");
+
 GEN(Construct) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
+  if (cg.HasVariable(JsType::kFunction) &&
+      r.Chance(kConstructFunctionChance())) {
+    Expression* function = cg.Variable(JsType::kFunction);
+    Expression* v = CallInForm(cg, RandomCallForm(r, /*construct=*/true),
+                               function, /*receiver=*/nullptr,
+                               cg.Arguments(0, kConstructMaxArgs.AsInt()));
+    for (Statement* s : cg.DeclareGuarded(v, JsType::kObject, "o")) {
+      Push(out, s);
+    }
+    return true;
+  }
   if (r.Chance(kConstructReflectChance())) {
     static const char* const kCtors[] = {"Object", "Array",     "Error",
                                          "Map",    "Set",       "RegExp",
@@ -8121,6 +8157,10 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
     add(g.name, g.description, g.weight, g.requirements, g.fn);
   }
   for (const ShapesGenerator& g : TemplateGenerators()) {
+    add(g.name, g.description, g.weight, g.requirements, g.fn);
+  }
+  // Calls with late or unusual targets (call_generators.h).
+  for (const ShapesGenerator& g : CallGenerators()) {
     add(g.name, g.description, g.weight, g.requirements, g.fn);
   }
   add("DynamicImport",

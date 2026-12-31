@@ -78,7 +78,7 @@ clang-tidy -p out/redline experimental/redline/generators/generators.cc
 
 Execute and Publish are fixed code in `engine/fuzzer.cc` and `exec/`. Crash triage is in `engine/crash.cc`, `engine/fuzzer.cc` and `engine/amplifier.cc`.
 WebAssembly analysis, section and wire editing, opcode tables, synthesis, cache, canonicalizer guard and V8 generator wrapper live in `wasm/`.
-Generators of one area can also be in a file of their own. For example, `generators/typing_generators.cc` has the generators for typed functions, destructuring and scopes, and `generators/values_generators.cc` and `generators/api_generators.cc` hold value and API generators. `RegisterTypingGenerators()` adds the typing generators in `GeneratorSet::CreateDefault`.
+Generators of one area can also be in a file of their own. For example, `generators/typing_generators.cc` has the generators for typed functions, destructuring and scopes, and `generators/values_generators.cc` and `generators/api_generators.cc` hold value and API generators. `generators/call_generators.cc` has the generators for calls with late or unusual targets. `RegisterTypingGenerators()` adds the typing generators in `GeneratorSet::CreateDefault`.
 File names in the text and the tables are relative to `experimental/redline/`. The commands run in the root of the V8 checkout.
 
 ### 2.2 Programs, FAST and the Builder

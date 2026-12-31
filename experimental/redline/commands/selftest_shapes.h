@@ -10,7 +10,7 @@
 namespace redline {
 
 // Offline checks of general program shapes: the kinds of callables in
-// protocol hooks.
+// protocol hooks, and calls with the wrong internal method.
 void RunShapeChecks(Checker* checker);
 
 }  // namespace redline

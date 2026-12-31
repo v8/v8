@@ -2,8 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <algorithm>
 #include <optional>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/fast/requirements.h"
@@ -145,6 +148,34 @@ CodeGen::BuiltinValue CodeGen::BuiltinFunctionValue(JsType result) {
   value.function.params = s.global->params;
   value.expression = global;
   return value;
+}
+
+fast::Expression* CodeGen::BuiltinConstructor() {
+  auto suitable = [](const BuiltinGlobal& g) {
+    // `Proxy` has no prototype for a subclass. The read of a missing nested
+    // global throws.
+    return g.constructible && g.min_args == 0 && g.name != "Proxy" &&
+           g.name.find('.') == std::string_view::npos;
+  };
+  // The type first: some types have many constructors.
+  std::vector<JsType> types;
+  for (const BuiltinGlobal& g : env().globals()) {
+    if (suitable(g) &&
+        std::find(types.begin(), types.end(), g.instance_type) == types.end()) {
+      types.push_back(g.instance_type);
+    }
+  }
+  if (types.empty()) {
+    return mk::Id(tree(), "Object");
+  }
+  const JsType type = rng().Pick(types);
+  std::vector<std::string_view> names;
+  for (const BuiltinGlobal& g : env().globals()) {
+    if (suitable(g) && g.instance_type == type) {
+      names.push_back(g.name);
+    }
+  }
+  return mk::Id(tree(), rng().Pick(names));
 }
 
 fast::Expression* CodeGen::VisibleMethod() {

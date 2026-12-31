@@ -112,6 +112,9 @@ class CodeGen {
   // A random builtin function. If `result` is not kUnknown, most of the
   // functions return this type.
   BuiltinValue BuiltinFunctionValue(JsType result = JsType::kUnknown);
+  // A builtin constructor of the model that needs no arguments, for a super
+  // class or for Reflect.construct.
+  fast::Expression* BuiltinConstructor();
   // `o.m` for a method that the program gave a visible variable, or nullptr.
   fast::Expression* VisibleMethod();
   // `callable.bind(receiver, ...)`. If `builtin` is not null, it describes

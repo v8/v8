@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "experimental/redline/core/ast_builder.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/fast/scope.h"
@@ -86,56 +87,93 @@ Expression* PlainValue(CodeGen& c) {
   return PrimitiveLiteral(c);
 }
 
-// The names of the program functions around the insertion point of `ctx`:
-// `function f() {}`, `let f = function() {}` and `f = () => {}`.
-std::vector<std::string_view> EnclosingFunctionNames(GenContext& ctx) {
-  std::vector<std::string_view> names;
-  for (Node* node = ctx.slot.owner; node != nullptr;
-       node = ctx.builder.ParentOf(node)) {
-    const FunctionData* function = nullptr;
-    if (auto* declaration = node->As<FunctionDeclaration>()) {
-      function = declaration;
-    } else if (auto* expression = node->As<FunctionExpression>()) {
-      function = expression;
-    } else if (auto* arrow = node->As<ArrowFunctionExpression>()) {
-      function = arrow;
-    }
-    if (function == nullptr) {
-      continue;
-    }
-    if (function->name != nullptr) {
-      names.push_back(function->name->name);
-    }
-    Node* parent = ctx.builder.ParentOf(node);
-    if (parent == nullptr) {
-      continue;
-    }
-    if (auto* declarator = parent->As<VariableDeclarator>()) {
-      if (auto* id = declarator->target->As<Identifier>()) {
-        names.push_back(id->name);
-      }
-    } else if (auto* assignment = parent->As<AssignmentExpression>()) {
-      if (auto* id = assignment->left->As<Identifier>()) {
-        names.push_back(id->name);
+// The identifiers that hold the function or the class `code`: its own name, and
+// the target of a declaration or of an assignment.
+std::vector<Identifier*> NamesOfCode(Builder& builder, Node* code) {
+  const FunctionData* function = AsFunctionData(code);
+  const ClassData* cls = AsClassData(code);
+  if (function == nullptr && cls == nullptr) {
+    return {};
+  }
+  Node* parent = builder.ParentOf(code);
+  Expression* target = nullptr;
+  if (parent != nullptr && parent->Is<VariableDeclarator>()) {
+    target = parent->Cast<VariableDeclarator>()->target;
+  } else if (parent != nullptr && parent->Is<AssignmentExpression>()) {
+    target = parent->Cast<AssignmentExpression>()->left;
+  }
+  std::vector<Identifier*> names;
+  if (Identifier* own = function != nullptr ? function->name : cls->name) {
+    names.push_back(own);
+  }
+  if (target != nullptr && target->Is<Identifier>()) {
+    names.push_back(target->Cast<Identifier>());
+  }
+  return names;
+}
+
+// The names of the functions and classes that can run the code at the insertion
+// point of `ctx`. They contain the insertion point or a use of another one of
+// them. A program can have a long chain of callers, so the loops visit each
+// node and the references of each binding only once. They read the list of the
+// unresolved references again for each name that needs it.
+absl::flat_hash_set<std::string_view> EnclosingFunctionNames(GenContext& ctx) {
+  const ScopeAnalysis& scopes = ctx.builder.scopes();
+  absl::flat_hash_set<std::string_view> names;
+  absl::flat_hash_set<const Node*> visited;
+  absl::flat_hash_set<const Binding*> known;
+  std::vector<Node*> uses = {ctx.slot.owner};
+  while (!uses.empty()) {
+    Node* node = uses.back();
+    uses.pop_back();
+    for (; node != nullptr && visited.insert(node).second;
+         node = ctx.builder.ParentOf(node)) {
+      for (Identifier* id : NamesOfCode(ctx.builder, node)) {
+        names.insert(id->name);
+        const Binding* binding = scopes.BindingOf(id);
+        if (binding != nullptr && known.insert(binding).second) {
+          uses.insert(uses.end(), binding->references.begin(),
+                      binding->references.end());
+        }
+        if (binding == nullptr || binding->pinned) {
+          // An undeclared global, or a function in a block of sloppy code. The
+          // analysis does not resolve its uses outside of the block.
+          for (Identifier* use : scopes.unresolved()) {
+            if (use->name == id->name) {
+              uses.push_back(use);
+            }
+          }
+        }
       }
     }
   }
   return names;
 }
 
-// Makes the program functions around the insertion point invisible in
-// `later`, a context for code that runs in a later job. A call of such a
-// function there can start the same job again, without end, and the program
-// then times out.
-void HideEnclosingFunctions(GenContext& later) {
-  const std::vector<std::string_view> names = EnclosingFunctionNames(later);
-  if (names.empty()) {
-    return;
-  }
-  std::erase_if(later.visible, [&](const Variable& v) {
-    return std::find(names.begin(), names.end(), v.name) != names.end();
-  });
+}  // namespace
+
+void HideEnclosingFunctions(GenContext& code) {
+  const absl::flat_hash_set<std::string_view> names =
+      EnclosingFunctionNames(code);
+  std::erase_if(code.visible,
+                [&](const Variable& v) { return names.contains(v.name); });
 }
+
+HideEnclosingFunctionsScope::HideEnclosingFunctionsScope(GenContext& ctx)
+    : ctx_(ctx), all_(ctx.visible) {
+  HideEnclosingFunctions(ctx);
+  left_ = ctx.visible.size();
+}
+
+HideEnclosingFunctionsScope::~HideEnclosingFunctionsScope() {
+  // GenContext::Declare() inserts a new variable at the front, so the `left_`
+  // variables from before are at the end.
+  all_.insert(all_.begin(), ctx_.visible.begin(),
+              ctx_.visible.end() - static_cast<std::ptrdiff_t>(left_));
+  ctx_.visible = std::move(all_);
+}
+
+namespace {
 
 // --- PromiseOps
 // ------------------------------------------------------------------

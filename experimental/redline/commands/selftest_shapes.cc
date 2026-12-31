@@ -4,6 +4,7 @@
 
 #include "experimental/redline/commands/selftest_shapes.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -22,6 +23,7 @@
 #include "experimental/redline/engine/config.h"
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/fast/printer.h"
+#include "experimental/redline/generators/api_generators.h"
 #include "experimental/redline/generators/codegen.h"
 #include "experimental/redline/generators/generator.h"
 
@@ -93,6 +95,18 @@ class ShapeTester {
     }
   }
 
+  // Only the generators `names` make the nested code. Without names, the
+  // default weights come back.
+  void UseGenerators(const std::vector<std::string_view>& names) {
+    generators_ = GeneratorSet::CreateDefault();
+    for (const auto& generator : generators_->all()) {
+      if (!names.empty() && std::find(names.begin(), names.end(),
+                                      generator->name()) == names.end()) {
+        generators_->SetWeight(generator->name(), 0);
+      }
+    }
+  }
+
   // Runs `make` at the end of the slot list that `slot_of` returns for a copy
   // of `source`. Writes an error if V8 rejects a program or if a node is in a
   // tree more than once.
@@ -141,8 +155,8 @@ class ShapeTester {
   // the default `max_depth`, nested bodies are empty, so the checks see only
   // the code of this generator.
   std::vector<Sample> Generate(std::string_view name, std::string_view source,
-                               int count, std::string* error,
-                               int max_depth = 0) {
+                               int count, std::string* error, int max_depth = 0,
+                               bool natives = true) {
     Generator* generator = generators_->Find(name);
     if (generator == nullptr) {
       *error = "no generator " + std::string(name);
@@ -155,6 +169,7 @@ class ShapeTester {
         },
         [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
           ctx.max_depth = max_depth;
+          ctx.natives = natives;
           return generator->Generate(ctx, out);
         });
   }
@@ -445,6 +460,247 @@ void CheckUsingGuards(ShapeTester* tester) {
   tester->Configure({});
 }
 
+// --- calls of generated functions --------------------------------------------
+
+// The names that stay visible at the statement `here;` of `source` after
+// HideEnclosingFunctions(). `before` gets all names that are visible there.
+std::set<std::string> NamesAfterHiding(ShapeTester* tester,
+                                       std::string_view source,
+                                       std::set<std::string>* before,
+                                       std::string* error) {
+  std::set<std::string> after;
+  tester->Run(
+      source, 1, error,
+      [](fast::Program* root) {
+        Builder::Slot slot;
+        fast::Walk(root, [&](fast::Node* node) {
+          auto* block = node->As<fast::BlockStatement>();
+          for (size_t i = 0; block != nullptr && i < block->body.size(); i++) {
+            if (fast::Print(block->body[i]).starts_with("here;")) {
+              slot = {&block->body, i, block};
+            }
+          }
+          return true;
+        });
+        return slot;
+      },
+      [&](GenContext& ctx, std::vector<fast::Statement*>*) {
+        for (const Variable& v : ctx.visible) {
+          before->emplace(v.name);
+        }
+        HideEnclosingFunctions(ctx);
+        for (const Variable& v : ctx.visible) {
+          after.emplace(v.name);
+        }
+        return true;
+      });
+  return after;
+}
+
+void CheckHiddenFunctions(ShapeTester* tester) {
+  tester->Configure({});
+  using Names = std::set<std::string>;
+  std::string error;
+  Names before;
+  Names after = NamesAfterHiding(
+      tester,
+      // Callers before and after their callees.
+      "function top() { middle(); }\nfunction middle() { work(); }\n"
+      "function work() { sum(1); }\nconst start = () => work();\n"
+      "class Caller { m() { start(); } }\n"
+      "let assigned;\nassigned = () => { sum(2); };\n"
+      // The callees `late` and `inside` are not visible in sum().
+      "function early() { late(); }\nfunction outside() { inside(); }\n"
+      "if (true) { function inside() { sum(3); } }\n"
+      "function other(b) { return b; }\nlet value = other(1);\n"
+      "let result = sum(value);\nfunction sum(a) { here; }\n"
+      "const late = () => sum(4);\n",
+      &before, &error);
+  tester->checker()->Check(
+      "HideEnclosingFunctions: hides the function and all its callers",
+      error.empty() && before.size() == 13 &&
+          after == Names{"a", "other", "result", "value"},
+      error);
+  before.clear();
+  after = NamesAfterHiding(tester,
+                           "class Around { m(a) { here; } }\n"
+                           "function make() { return new Around(); }\n"
+                           "function other() {}\n",
+                           &before, &error);
+  tester->checker()->Check(
+      "HideEnclosingFunctions: hides the class of an enclosing method",
+      error.empty() && before.size() == 4 && after == Names{"a", "other"},
+      error);
+}
+
+// `generator` inserts code into a function and into a constructor. If this code
+// calls the function or the constructor again, the program can take very long.
+void CheckHidesEnclosingFunctions(ShapeTester* tester, const char* generator) {
+  tester->Configure({});
+  // The nested code consists of calls of visible functions and classes.
+  tester->UseGenerators({"FunctionCall", "Construct"});
+  Generator* g = tester->generators().Find(generator);
+  bool hidden = g != nullptr;
+  bool restored = true;
+  std::string error;
+  size_t count = 0;
+  for (std::string_view source :
+       {"function outer(a) { a; }\nfunction indirect() { outer(1); }\n"
+        "function other() {}\n",
+        "class Outer extends Object { constructor(a) { super(a); } }\n"
+        "function indirect() { return new Outer(1); }\n"
+        "function other() {}\n"}) {
+    std::vector<Sample> samples = tester->Run(
+        source, 300, &error,
+        [](fast::Program* root) {
+          fast::BlockStatement* body = nullptr;
+          if (auto* fn = root->body[0]->As<fast::FunctionDeclaration>()) {
+            body = fn->body;
+          } else {
+            body = root->body[0]
+                       ->Cast<fast::ClassDeclaration>()
+                       ->body->members[0]
+                       ->Cast<fast::MethodDefinition>()
+                       ->value->body;
+          }
+          return Builder::Slot{&body->body, body->body.size(), body};
+        },
+        [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
+          std::vector<std::string_view> before;
+          before.reserve(ctx.visible.size());
+          for (const Variable& v : ctx.visible) {
+            before.push_back(v.name);
+          }
+          const bool done = g != nullptr && g->Generate(ctx, out);
+          // The generator only added variables at the front.
+          const size_t added = ctx.visible.size() - before.size();
+          for (size_t i = 0; i < before.size(); i++) {
+            restored = restored && ctx.visible[added + i].name == before[i];
+          }
+          return done;
+        });
+    count += samples.size();
+    for (const Sample& sample : samples) {
+      for (fast::Statement* statement : sample.generated) {
+        fast::Walk(statement, [&](fast::Node* node) {
+          auto* id = node->As<fast::Identifier>();
+          hidden = hidden && (id == nullptr ||
+                              (id->name != "outer" && id->name != "Outer" &&
+                               id->name != "indirect"));
+          return hidden;
+        });
+      }
+    }
+  }
+  const std::string name =
+      std::string(generator) + ": does not call the enclosing function";
+  tester->checker()->Check(name.c_str(),
+                           error.empty() && count == 600 && hidden, error);
+  const std::string visible =
+      std::string(generator) + ": keeps the visible variables";
+  tester->checker()->Check(visible.c_str(), restored);
+  tester->UseGenerators({});
+}
+
+// --- calls with the wrong internal method ------------------------------------
+
+// True if no sample has a call of a native function.
+bool NoNatives(const std::vector<Sample>& samples) {
+  bool found = false;
+  for (const Sample& sample : samples) {
+    fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+      found = found || node->Is<fast::NativeCallExpression>();
+      return !found;
+    });
+  }
+  return !found;
+}
+
+void CheckClosureCalls(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  std::string error;
+  tester->Configure({});
+  std::vector<Sample> samples =
+      tester->Generate("ClosureCalls", "const v = 1;\n", 300, &error);
+  std::string missing = FirstMissing(
+      samples,
+      // The kinds of closures.
+      {"return function(", "=> {", "return class {", "return class extends ",
+       "return async function(", "return function*(", "return async function*(",
+       // The forms of the calls.
+       "return f0(x0", "f0?.(x0", "f0.call(", "f0.apply(", "Reflect.apply(f0, ",
+       "new f0(x0", "Reflect.construct(f0, ", "], f0)",
+       "%PrepareFunctionForOptimization(site0)",
+       "%OptimizeFunctionOnNextCall(site0)", "%OptimizeMaglevOnNextCall(site0)",
+       "for (const c"});
+  checker->Check("ClosureCalls: makes all kinds of closures and calls",
+                 error.empty() && missing.empty() && samples.size() == 300,
+                 error.empty() ? missing : error);
+
+  // A visible class without new and new on a visible function are guarded.
+  constexpr std::string_view kSource =
+      "class Klass {}\nconst arrow = () => 1;\n";
+  tester->Configure({{"generators.FunctionCall.class_chance", 1.0},
+                     {"generators.Construct.function_chance", 1.0}});
+  auto all_guarded = [&](const char* generator) {
+    error.clear();
+    samples = tester->Generate(generator, kSource, 100, &error);
+    bool guarded = samples.size() == 100;
+    for (const Sample& sample : samples) {
+      guarded = guarded && sample.generated.size() == 2 &&
+                sample.generated[1]->Is<fast::TryStatement>();
+    }
+    return guarded && error.empty();
+  };
+  bool ok = all_guarded("FunctionCall");
+  missing = FirstMissing(samples, {" = Klass(", "Klass.call(", "Klass.apply(",
+                                   "Reflect.apply(Klass, "});
+  checker->Check("FunctionCall: calls a class without new in a try statement",
+                 ok && missing.empty(), error.empty() ? missing : error);
+  ok = all_guarded("Construct");
+  missing = FirstMissing(
+      samples, {"new arrow(", "Reflect.construct(arrow, ", "], arrow)"});
+  checker->Check("Construct: uses new on a function in a try statement",
+                 ok && missing.empty(), error.empty() ? missing : error);
+
+  // The natives flag of the context. The special values are natives too.
+  tester->Configure({{"codegen.value.special_chance", 0.0}});
+  error.clear();
+  samples = tester->Generate("ClosureCalls", "const v = 1;\n", 100, &error,
+                             /*max_depth=*/0, /*natives=*/false);
+  checker->Check("ClosureCalls: emits no native call when natives=false",
+                 error.empty() && NoNatives(samples), error);
+
+  // An optimization needs 2 rounds. More rounds than max_rounds never appear.
+  auto rounds = [&](double max_rounds) {
+    tester->Configure({{"codegen.value.special_chance", 0.0},
+                       {"generators.ClosureCalls.optimize_chance", 1.0},
+                       {"generators.ClosureCalls.loop_chance", 0.0},
+                       {"generators.ClosureCalls.max_factories", 1.0},
+                       {"generators.ClosureCalls.max_closures", 1.0},
+                       {"generators.ClosureCalls.max_rounds", max_rounds}});
+    error.clear();
+    samples = tester->Generate("ClosureCalls", "const v = 1;\n", 200, &error);
+    size_t most = 0;
+    for (const Sample& sample : samples) {
+      // With one closure, each round is one try statement around `site0(`.
+      size_t calls = 0;
+      for (const fast::Statement* statement : sample.generated) {
+        calls += fast::Print(statement).starts_with("try {\n  site0(") ? 1 : 0;
+      }
+      most = std::max(most, calls);
+    }
+    return most;
+  };
+  checker->Check("ClosureCalls: makes at most max_rounds rounds",
+                 rounds(1) == 1 && NoNatives(samples) && rounds(2) == 2 &&
+                     !NoNatives(samples) && rounds(4) == 4,
+                 error);
+  CheckHiddenFunctions(tester);
+  CheckHidesEnclosingFunctions(tester, "ClosureCalls");
+  tester->Configure({});
+}
+
 }  // namespace
 
 void RunShapeChecks(Checker* checker) {
@@ -455,6 +711,7 @@ void RunShapeChecks(Checker* checker) {
   CheckHasVariable(&tester);
   CheckHookCallables(&tester);
   CheckUsingGuards(&tester);
+  CheckClosureCalls(&tester);
 }
 
 }  // namespace redline
