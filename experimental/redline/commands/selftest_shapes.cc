@@ -23,9 +23,11 @@
 #include "experimental/redline/engine/config.h"
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/fast/printer.h"
+#include "experimental/redline/fast/requirements.h"
 #include "experimental/redline/generators/api_generators.h"
 #include "experimental/redline/generators/codegen.h"
 #include "experimental/redline/generators/generator.h"
+#include "experimental/redline/mutators/mutator.h"
 
 namespace redline {
 
@@ -93,6 +95,10 @@ class ShapeTester {
         checker_->Check("shapes: set a tunable", false, error);
       }
     }
+  }
+
+  bool Accepts(const std::string& source, std::string* message) const {
+    return syntax_->Accepts(source, message);
   }
 
   // Only the generators `names` make the nested code. Without names, the
@@ -701,6 +707,76 @@ void CheckClosureCalls(ShapeTester* tester) {
   tester->Configure({});
 }
 
+// --- copies of super() -------------------------------------------------------
+
+// `super.x` is valid in each method. `super()` is valid only in a derived
+// constructor and in its arrow functions.
+void CheckSuperCopies(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  tester->Configure({});
+  std::string error;
+  auto needs_call = [&](std::string_view statement) {
+    std::string source = "class B extends Object { constructor() { ";
+    source += statement;
+    source += " } }";
+    ProgramPtr program = Program::Parse(source, Lineage{}, &error);
+    if (program == nullptr) {
+      return false;
+    }
+    const std::unique_ptr<fast::Tree> tree = program->CopyTree();
+    auto* cls = tree->root()->body[0]->Cast<fast::ClassDeclaration>();
+    auto* method = cls->body->members[0]->Cast<fast::MethodDefinition>();
+    return fast::AnalyzeRequirements(method->value->body).needs_super_call;
+  };
+  checker->Check("requirements: super() and super.x are different",
+                 needs_call("super();") && needs_call("(() => super())();") &&
+                     !needs_call("super.x;") &&
+                     !needs_call("class C extends Object { constructor() { "
+                                 "super(); } }"),
+                 error);
+
+  // The target has methods, a base class and one derived constructor.
+  ProgramPtr target = Program::Parse(
+      "function f(a) { let b = a + 1; if (b) { b = 2; } return b; }\n"
+      "class C { constructor(a) { this.q = f(a); } m(a) { return f(a); } }\n"
+      "class D extends C { constructor(a) { super(a); this.r = a; } }\n"
+      "new D(3).m(2);\n",
+      Lineage{}, &error);
+  ProgramPtr donor = Program::Parse(
+      "class P extends Object {\n"
+      "  constructor(a) {\n"
+      "    if (a) { super(a); } else { super(); }\n"
+      "    const again = () => super(a);\n"
+      "    for (const x of [1]) { try { super(x); } catch (e) {} }\n"
+      "    this.p = a;\n"
+      "  }\n"
+      "}\n"
+      "new P(1);\n",
+      Lineage{}, &error);
+  const std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  Mutator* splice = mutators->Find("Splice");
+  int copies = 0;
+  if (target != nullptr && donor != nullptr && splice != nullptr) {
+    for (int i = 0; i < 600 && error.empty(); i++) {
+      Random rng(kShapeSeed + static_cast<uint64_t>(i));
+      const std::unique_ptr<fast::Tree> tree =
+          ApplyMutation(*splice, *target, donor, rng, tester->env(),
+                        tester->generators(), 1, nullptr);
+      if (tree == nullptr) {
+        continue;
+      }
+      const std::string text = fast::Print(tree->root());
+      copies += text.find("super(") != text.rfind("super(") ? 1 : 0;
+      std::string message;
+      if (!tester->Accepts(text, &message)) {
+        error = message + " in: " + text.substr(0, 400);
+      }
+    }
+  }
+  checker->Check("Splice: copies super() only into derived constructors",
+                 error.empty() && copies > 0, error);
+}
+
 }  // namespace
 
 void RunShapeChecks(Checker* checker) {
@@ -712,6 +788,7 @@ void RunShapeChecks(Checker* checker) {
   CheckHookCallables(&tester);
   CheckUsingGuards(&tester);
   CheckClosureCalls(&tester);
+  CheckSuperCopies(&tester);
 }
 
 }  // namespace redline

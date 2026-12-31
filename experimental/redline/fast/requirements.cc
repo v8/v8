@@ -130,6 +130,12 @@ class RequirementsAnalyzer {
           req_.needs_super = true;
         }
         return;
+      case NodeKind::kCallExpression:
+        if (this_fn_depth == 0 &&
+            node->Cast<CallExpression>()->callee->Is<Super>()) {
+          req_.needs_super_call = true;
+        }
+        break;
       case NodeKind::kImportDeclaration:
       case NodeKind::kExportNamedDeclaration:
       case NodeKind::kExportDefaultDeclaration:

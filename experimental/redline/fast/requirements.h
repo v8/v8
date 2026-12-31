@@ -24,6 +24,7 @@ struct Requirements {
   bool needs_this = false;
   bool needs_arguments = false;
   bool needs_super = false;
+  bool needs_super_call = false;  // `super(...)`, not only `super.x`
   bool needs_new_target = false;
   bool has_external_label = false;
   bool has_lexical_declaration = false;

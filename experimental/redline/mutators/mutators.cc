@@ -89,6 +89,9 @@ bool Compatible(const Requirements& req, const Builder::Context& ctx) {
   if (req.needs_arguments && !ctx.has_arguments) {
     return false;
   }
+  if (req.needs_super_call && !ctx.super_call_allowed()) {
+    return false;
+  }
   if (req.needs_super && !ctx.in_method) {
     return false;
   }

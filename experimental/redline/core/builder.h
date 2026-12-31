@@ -251,6 +251,12 @@ class Builder {
     // The private names of the enclosing classes, innermost first.
     std::vector<PrivateName> private_names;
     bool break_allowed() const { return in_loop || in_switch; }
+    // `super()` allowed: code of a derived constructor, arrows included.
+    // The fields of a class in the constructor have a context of their own.
+    bool super_call_allowed() const {
+      return in_constructor && has_super_class && !in_class_field &&
+             !in_static_block;
+    }
   };
   Context ContextAt(fast::Node* node);
   Context ContextAtSlot(const Slot& slot);
