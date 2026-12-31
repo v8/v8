@@ -268,7 +268,9 @@ namespace {
 // `{[Symbol.iterator]: function() { let i = 0; return {next: function() {
 // return {done: i >= n, value: i++}; }}; }}`: a custom iterable with a
 // counter (Fuzzilli's IteratorGenerator, CodeGenerators.swift:3550).
-Expression* CustomIterable(GenContext& ctx, int length) {
+// The hooks can be other callables that still run these functions, because
+// the user of the iterable is often not in a try statement.
+Expression* CustomIterable(GenContext& ctx, CodeGen& cg, int length) {
   Tree* t = ctx.tree();
   std::string_view counter = ctx.builder.FreshName("i");
   Expression* result = mk::Object(
@@ -278,10 +280,15 @@ Expression* CustomIterable(GenContext& ctx, int length) {
           mk::Prop(
               t, "value",
               mk::Update(t, UpdateOp::kIncrement, false, mk::Id(t, counter)))});
-  Expression* next = mk::Function(t, "", {}, {mk::Return(t, result)});
+  Expression* next =
+      cg.HookCallable(mk::Function(t, "", {}, {mk::Return(t, result)}),
+                      CodeGen::HookResult("next"), CodeGen::HookWork::kKeep);
   Expression* iterator = mk::Object(t, {mk::Prop(t, "next", next)});
-  Expression* method = mk::Function(
-      t, "", {}, {mk::Let(t, counter, mk::Num(t, 0)), mk::Return(t, iterator)});
+  Expression* method = cg.HookCallable(
+      mk::Function(
+          t, "", {},
+          {mk::Let(t, counter, mk::Num(t, 0)), mk::Return(t, iterator)}),
+      CodeGen::HookResult("iterator"), CodeGen::HookWork::kKeep);
   return mk::Object(
       t, {mk::Prop(t, mk::Member(t, mk::Id(t, "Symbol"), "iterator"), method,
                    /*computed=*/true)});
@@ -338,7 +345,7 @@ Expression* IterableSource(GenContext& ctx, CodeGen& cg) {
                       {});
     }
     case 7:
-      return CustomIterable(ctx, length);
+      return CustomIterable(ctx, cg, length);
     default:
       break;
   }

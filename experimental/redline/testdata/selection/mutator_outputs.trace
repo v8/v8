@@ -18,11 +18,11 @@ Fixup	1	3c1110bad16d326d		noop
 Fixup	2	3c1110bad16d326d		noop
 Fixup	3	3c1110bad16d326d		noop
 Fixup	4	3c1110bad16d326d		noop
-Prefix	0	c4fae7c70d92a736	inserted BooleanDecl+ResizableBufferDecl+DisposableDecl+ArrowDecl+IterableDecl+ArrayDecl+IntegerDecl+ObjectDecl+IterableDecl+FloatDecl+IntegerDecl+ResizableBufferDecl	let b0 = false; let rab0 = new ArrayBuffer(264, {maxByteLength: 274});
+Prefix	0	0826ed2dbf5e9dd0	inserted BooleanDecl+ResizableBufferDecl+DisposableDecl+TemplateDecl+BigIntDecl+ArrowDecl+IterableDecl+ObjectDecl+BooleanDecl+TypedArrayDecl+IterableDecl+IntegerDecl	let b0 = false; let rab0 = new ArrayBuffer(264, {maxByteLength: 274});
 Prefix	1	cf9402eef26bf325	inserted IntegerDecl+TemplateDecl+IntegerDecl+BooleanDecl+FloatDecl+TemplateDecl+TypedArrayDecl+ArrayDecl+TemplateDecl+StringDecl	let v0 = 24096; let s0 = `, ${null}foo${9223372036854775807n}foo${null
-Prefix	2	32fe5e0bca9838f7	inserted ArrowDecl+ArrowDecl+DisposableDecl+BooleanDecl+FloatDecl+IterableDecl+TypedArrayDecl+StringDecl+ArrayDecl+ObjectDecl	const f0 = function(a0, a1, a2) {   a1.c = a2;   let v0 = new ArrayBuf
-Prefix	3	894749468690a865	inserted BigIntDecl+ObjectDecl+ObjectDecl+FloatDecl+BigIntDecl+SymbolDecl+ArrayDecl+AsyncDisposableDecl+TypedArrayDecl+ArrayDecl+IntegerDecl+FloatDecl	let n0 = -701096n; let obj0 = {}; var obj1 = {}; const v0 = 127; let n
-Prefix	4	85dd54135ec52590	inserted ObjectDecl+ArrayDecl+BooleanDecl+ArrayDecl+ObjectDecl+FloatDecl+ResizableBufferDecl+TemplateDecl+ArrayDecl+ArrowDecl+IterableDecl	let obj0 = {f: null}; let arr0 = [61133, , ,]; var b0 = false; const a
+Prefix	2	2ad5e7f61a945a8e	inserted ArrowDecl+ArrowDecl+ObjectDecl+StringDecl+ArrayDecl+ObjectDecl+BigIntDecl+ArrayDecl+BuiltinInstanceDecl+IntegerDecl	const f0 = function(a0, a1, a2) {   a1.c = a2;   let v0 = new ArrayBuf
+Prefix	3	b78ce3b20d49a5f0	inserted BigIntDecl+ObjectDecl+ObjectDecl+FloatDecl+BigIntDecl+SymbolDecl+ArrayDecl+AsyncDisposableDecl+ConstructorFunctionDecl+FloatDecl+ArrayDecl+TypedArrayDecl	let n0 = -701096n; let obj0 = {}; var obj1 = {}; const v0 = 127; let n
+Prefix	4	05cc70467052aadc	inserted ObjectDecl+ArrayDecl+BooleanDecl+ArrayDecl+ObjectDecl+FloatDecl+ResizableBufferDecl+TemplateDecl+ArrayDecl+ArrowDecl+IterableDecl	let obj0 = {f: null}; let arr0 = [61133, , ,]; var b0 = false; const a
 Splice	0	19ac12882fc55628	spliced VariableDeclaration (2 stmts, 18 nodes; 2 renamed, 0 rewired, 0 declared)	let n = 42; let s = "text"; function g(x0) {   return x0 * 2; } let q0
 Splice	1	e6d6dbd8ae131135	spliced VariableDeclaration (1 stmts, 9 nodes; 0 renamed, 0 rewired, 0 declared)	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Splice	2	2dd1ce2e1198085b	spliced VariableDeclaration (1 stmts, 9 nodes; 0 renamed, 0 rewired, 0 declared)	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -50,9 +50,9 @@ Expression	3	61ae6bf5b8ca5a8f	expression `2` -> expression	let n = 42; let s = "
 Expression	4	1bbd0b730a9d83f1	expression `7` -> literal	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 PropertyAccessor	0	1126af05da24f026	property `y: "two"` -> getter	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, get y()
 PropertyAccessor	1	1cdd115aefb51564	property `x: 1` -> setter	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {set x(v0) {
-PropertyAccessor	2	78d877f4e00e4ec9	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PropertyAccessor	2	1c6ba58ad93e13c7	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 PropertyAccessor	3	b7743f70a5a10220	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-PropertyAccessor	4	87f1032fff1e2b66	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+PropertyAccessor	4	edbcac89d43f4f12	expression `this.v = v` -> accessor defineProperty	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	0	09b75cbe481e73e0	new -> call	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	1	04981790a13b2fea	call -> .call/.bind	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	2	09b75cbe481e73e0	new -> call	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

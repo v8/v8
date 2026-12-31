@@ -135,8 +135,8 @@ ImitationKind KindOf(JsType type, Random& r) {
 }
 
 // `{valueOf() {...}}`, `{toString() {...}}`, or `[Symbol.toPrimitive](hint)`.
-Expression* PrimitiveImitation(GenContext& ctx, std::string_view orig,
-                               JsType type) {
+Expression* PrimitiveImitation(GenContext& ctx, CodeGen& cg,
+                               std::string_view orig, JsType type) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
   GenContext nested = MethodContext(ctx);
@@ -153,12 +153,13 @@ Expression* PrimitiveImitation(GenContext& ctx, std::string_view orig,
   FunctionExpression* fn = mk::Function(t, "", params, std::move(body));
   if (!to_primitive) {
     const char* name = type == JsType::kString ? "toString" : "valueOf";
-    return mk::Object(t, {mk::Method(t, name, fn)});
+    return mk::Object(t,
+                      {cg.HookProperty(name, fn, CodeGen::HookResult(name))});
   }
-  Property* hook =
-      mk::Prop(t, mk::Member(t, mk::Id(t, "Symbol"), "toPrimitive"), fn, true);
-  hook->method = true;
-  return mk::Object(t, {hook});
+  return mk::Object(
+      t, {cg.HookProperty(mk::Member(t, mk::Id(t, "Symbol"), "toPrimitive"),
+                          /*computed=*/true, fn,
+                          CodeGen::HookResult("toPrimitive"))});
 }
 
 // A handler trap that runs generated code and then forwards to Reflect.
@@ -261,8 +262,8 @@ GEN(Imitation) {
   const JsType type = TypeOf(ctx, orig);
   switch (KindOf(type, r)) {
     case ImitationKind::kPrimitive: {
-      Push(out, cg.Declare(PrimitiveImitation(ctx, orig, type), JsType::kObject,
-                           "w"));
+      Push(out, cg.Declare(PrimitiveImitation(ctx, cg, orig, type),
+                           JsType::kObject, "w"));
       break;
     }
     case ImitationKind::kFunction: {
@@ -2966,6 +2967,9 @@ GEN(SymbolHook) {
   }
   bool getter = false;
   Expression* hook = HookValue(ctx, cg, name, &getter);
+  if (hook->Is<FunctionExpression>()) {
+    hook = cg.HookCallable(hook, CodeGen::HookResult(name));
+  }
   Expression* key = mk::Member(t, mk::Id(t, "Symbol"), name);
   // Function.prototype[Symbol.hasInstance] is not writable, and a getter
   // needs a descriptor: both use Object.defineProperty.
@@ -5264,10 +5268,13 @@ GEN(KeyedIc) {
           mk::Prop(t, "enumerable", mk::Bool(t, true)),
       };
       if (add_get) {
-        desc.push_back(mk::Method(t, "get", make_getter_fn()));
+        desc.push_back(cg.HookProperty("get", make_getter_fn(), JsType::kNumber,
+                                       CodeGen::HookWork::kKeep));
       }
       if (add_set) {
-        desc.push_back(mk::Method(t, "set", make_setter_fn()));
+        desc.push_back(cg.HookProperty("set", make_setter_fn(),
+                                       JsType::kUnknown,
+                                       CodeGen::HookWork::kKeep));
       }
       Statement* def = mk::ExprStmt(
           t, mk::CallMethod(t, mk::Id(t, "Object"), "defineProperty",

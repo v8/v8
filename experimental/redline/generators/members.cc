@@ -527,6 +527,28 @@ Expression* LiteralKey(Tree* t, std::string_view name, bool* computed) {
   return MemberKey(t, name);
 }
 
+namespace {
+
+// The name of the protocol hook that the property key `key` installs:
+// `valueOf`, `toString` or a well-known symbol. Otherwise empty.
+std::string_view HookNameOf(const Expression* key) {
+  if (const auto* id = key->As<Identifier>()) {
+    return id->name == "valueOf" || id->name == "toString" ? id->name
+                                                           : std::string_view();
+  }
+  const auto* member = key->As<MemberExpression>();
+  if (member == nullptr || member->computed) {
+    return {};
+  }
+  const auto* object = member->object->As<Identifier>();
+  const auto* property = member->property->As<Identifier>();
+  return object != nullptr && property != nullptr && object->name == "Symbol"
+             ? property->name
+             : std::string_view();
+}
+
+}  // namespace
+
 Node* LiteralMethod(GenContext& ctx, CodeGen& cg, std::string_view name,
                     const LiteralMemberSettings& settings) {
   Random& r = ctx.rng();
@@ -606,6 +628,14 @@ Node* LiteralMethod(GenContext& ctx, CodeGen& cg, std::string_view name,
                    std::move(body), is_async, is_generator);
   if (kind == kMethod) {
     fn->params = std::move(params);
+  }
+  if (kind == kMethod) {
+    // A method under a hook name, for example `valueOf` or
+    // `[Symbol.iterator]`, can be another kind of callable. Any function can
+    // replace a method, but the accessor syntax needs a function body.
+    if (const std::string_view hook = HookNameOf(key); !hook.empty()) {
+      return cg.HookProperty(key, computed, fn, CodeGen::HookResult(hook));
+    }
   }
   Property* property = mk::Prop(t, key, fn, computed);
   if (kind == kMethod) {

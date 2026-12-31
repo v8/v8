@@ -41,6 +41,8 @@ class CodeGen {
   fast::Identifier* Variable(JsType type = JsType::kUnknown);
   // A visible variable that may be assigned to, or nullptr.
   fast::Identifier* MutableVariable(JsType type = JsType::kUnknown);
+  // True if Variable(type) returns a variable of exactly this type. If not,
+  // Variable(type) can still return a variable of unknown type.
   bool HasVariable(JsType type = JsType::kUnknown);
 
   // --- composite values ------------------------------------------------------
@@ -95,6 +97,68 @@ class CodeGen {
   fast::Expression* Callable();
   // Something with properties: an object-ish variable or a literal.
   fast::Expression* ObjectLike();
+
+  // --- function values (codegen_callable.cc) ---------------------------------
+
+  // A builtin function of the model as a value.
+  struct BuiltinValue {
+    // `Math.max`, `parseInt` or `Array.prototype.at`. It is nullptr if the
+    // model has no function.
+    fast::Expression* expression = nullptr;
+    BuiltinFunction function;
+    // The type of `this` that a prototype method needs, or kUnknown.
+    JsType receiver = JsType::kUnknown;
+  };
+  // A random builtin function. If `result` is not kUnknown, most of the
+  // functions return this type.
+  BuiltinValue BuiltinFunctionValue(JsType result = JsType::kUnknown);
+  // `o.m` for a method that the program gave a visible variable, or nullptr.
+  fast::Expression* VisibleMethod();
+  // `callable.bind(receiver, ...)`. If `builtin` is not null, it describes
+  // `callable`, and the receiver and the arguments follow its signature.
+  fast::Expression* BoundFunction(fast::Expression* callable,
+                                  const BuiltinValue* builtin = nullptr);
+  // `new Proxy(callable, {})`, sometimes with a forwarding apply trap.
+  fast::Expression* FunctionProxy(fast::Expression* callable);
+
+  // --- protocol hooks (codegen_callable.cc) ----------------------------------
+  //
+  // The specification only needs IsCallable for a hook: GetMethod reads the
+  // symbols, `return` and `throw`. `next`, `then`, `valueOf`, `toString` and
+  // the accessors of a descriptor have checks of their own. Thus a hook can be
+  // a bound function, a proxy or a builtin function too. A species is an
+  // exception, because it needs IsConstructor.
+
+  // What another callable must do.
+  enum class HookWork {
+    kAny,   // any function can take the place of the new function
+    kKeep,  // the new function still runs, behind a wrapper
+  };
+  // `function`, or with the probability codegen.hook.other_callable_chance
+  // another callable. That is a bound function or a proxy around `function`,
+  // a visible function, a builtin function, or a method of another object.
+  // `result` is the type that the protocol expects (see HookResult). If
+  // `foreign` is not null, it becomes true if `function` does not run. The
+  // protocol can then fail with a TypeError.
+  fast::Expression* HookCallable(fast::Expression* function,
+                                 JsType result = JsType::kUnknown,
+                                 HookWork work = HookWork::kAny,
+                                 bool* foreign = nullptr);
+  // The property of an object literal that holds the hook `function`. It is
+  // a method, or a data property for another callable of HookCallable().
+  fast::Property* HookProperty(fast::Expression* key, bool computed,
+                               fast::FunctionExpression* function,
+                               JsType result = JsType::kUnknown,
+                               HookWork work = HookWork::kAny,
+                               bool* foreign = nullptr);
+  fast::Property* HookProperty(std::string_view name,
+                               fast::FunctionExpression* function,
+                               JsType result = JsType::kUnknown,
+                               HookWork work = HookWork::kAny,
+                               bool* foreign = nullptr);
+  // The type that a protocol expects from the hook `name` ("next",
+  // "valueOf", "Symbol.iterator" or "iterator"), or kUnknown.
+  static JsType HookResult(std::string_view name);
   // An assignment target: a mutable variable or a member of an object.
   fast::Expression* Target(bool allow_namespace_tail = false);
   // Probability that a strict mutation keeps a module namespace under a try

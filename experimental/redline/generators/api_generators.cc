@@ -292,7 +292,11 @@ Expression* Thenable(GenContext& at) {
   }
   FunctionExpression* then =
       mk::Function(t, "", {params[0].name, params[1].name}, std::move(body));
-  return mk::Object(t, {mk::Method(t, "then", then)});
+  // Another function as `then` must not start the job of the enclosing
+  // functions again.
+  GenContext later = at;
+  HideEnclosingFunctions(later);
+  return mk::Object(t, {CodeGen(later).HookProperty("then", then)});
 }
 
 // A promise for code at `at`: a visible promise, Promise.resolve(v),

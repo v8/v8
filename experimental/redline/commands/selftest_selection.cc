@@ -8795,7 +8795,9 @@ void CheckRegExpPathsCoercion(Checker* checker) {
                  off_ok, off_ok ? "60 samples checked" : err);
 
   reg.Reset();
-  bool im_ok = reg.Set("generators.Imitation.to_primitive_chance", 0.0, &err);
+  // `hook_name` reads the name of a method, so keep the hooks as methods.
+  bool im_ok = reg.Set("generators.Imitation.to_primitive_chance", 0.0, &err) &&
+               reg.Set("codegen.hook.other_callable_chance", 0.0, &err);
   auto check_imitation = [&](const char* source, uint64_t base_seed,
                              std::string_view expected) -> bool {
     for (uint64_t i = 0; i < 20; ++i) {

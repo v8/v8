@@ -1,0 +1,460 @@
+// Copyright 2026 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "experimental/redline/commands/selftest_shapes.h"
+
+#include <cstdint>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "experimental/redline/base/v8_runtime.h"
+#include "experimental/redline/core/ast_builder.h"
+#include "experimental/redline/core/builder.h"
+#include "experimental/redline/core/environment.h"
+#include "experimental/redline/core/program.h"
+#include "experimental/redline/core/random.h"
+#include "experimental/redline/core/tunable.h"
+#include "experimental/redline/engine/config.h"
+#include "experimental/redline/fast/ast.h"
+#include "experimental/redline/fast/printer.h"
+#include "experimental/redline/generators/codegen.h"
+#include "experimental/redline/generators/generator.h"
+
+namespace redline {
+
+namespace {
+
+constexpr uint64_t kShapeSeed = 7001;
+
+// One program: a copy of a source text with generated statements.
+struct Sample {
+  std::unique_ptr<fast::Tree> tree;
+  std::vector<fast::Statement*> generated;
+  std::string source;  // the whole program
+};
+
+bool Has(const Sample& sample, std::string_view text) {
+  return sample.source.find(text) != std::string::npos;
+}
+
+bool AnyHas(const std::vector<Sample>& samples, std::string_view text) {
+  for (const Sample& sample : samples) {
+    if (Has(sample, text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The first text of `texts` that no sample contains, or "".
+std::string FirstMissing(const std::vector<Sample>& samples,
+                         const std::vector<std::string_view>& texts) {
+  for (std::string_view text : texts) {
+    if (!AnyHas(samples, text)) {
+      return "no sample contains: " + std::string(text);
+    }
+  }
+  return "";
+}
+
+class ShapeTester {
+ public:
+  explicit ShapeTester(Checker* checker)
+      : checker_(checker), generators_(GeneratorSet::CreateDefault()) {
+    TunableRegistry::Instance().Reset();
+    std::string error;
+    if (InitializeV8(FuzzConfig().v8_flags, &error)) {
+      syntax_ = std::make_unique<SyntaxChecker>();
+    }
+    checker_->Check("shapes: initialize the V8 syntax checker",
+                    syntax_ != nullptr, error);
+  }
+  ~ShapeTester() { TunableRegistry::Instance().Reset(); }
+
+  bool ready() const { return syntax_ != nullptr; }
+  Checker* checker() { return checker_; }
+  const GeneratorSet& generators() const { return *generators_; }
+  const Environment& env() const { return Environment::Default(); }
+
+  // Sets tunables to their defaults and then `values`.
+  void Configure(const std::vector<std::pair<const char*, double>>& values) {
+    TunableRegistry& registry = TunableRegistry::Instance();
+    registry.Reset();
+    for (const auto& [name, value] : values) {
+      std::string error;
+      if (!registry.Set(name, value, &error)) {
+        checker_->Check("shapes: set a tunable", false, error);
+      }
+    }
+  }
+
+  // Runs `make` at the end of the slot list that `slot_of` returns for a copy
+  // of `source`. Writes an error if V8 rejects a program or if a node is in a
+  // tree more than once.
+  template <typename Make, typename SlotOf>
+  std::vector<Sample> Run(std::string_view source, int count,
+                          std::string* error, SlotOf slot_of, Make make) {
+    std::vector<Sample> samples;
+    ProgramPtr program = Program::Parse(source, Lineage{}, error);
+    if (program == nullptr) {
+      return samples;
+    }
+    for (int i = 0; i < count; i++) {
+      Sample sample;
+      sample.tree = program->CopyTree();
+      Random rng(kShapeSeed + static_cast<uint64_t>(i));
+      Builder builder(sample.tree.get(), &rng, &env());
+      Builder::Slot slot = slot_of(sample.tree->root());
+      GenContext ctx = MakeGenContext(builder, slot, *generators_, env());
+      ctx.out = &sample.generated;
+      if (!make(ctx, &sample.generated)) {
+        continue;
+      }
+      builder.InsertAll(slot, sample.generated);
+      std::set<const fast::Node*> seen;
+      bool shared = false;
+      fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+        shared = shared || !seen.insert(node).second;
+        return !shared;
+      });
+      sample.source = fast::Print(sample.tree->root());
+      if (shared) {
+        *error = "shared node in: " + sample.source.substr(0, 400);
+        return samples;
+      }
+      std::string message;
+      if (!syntax_->Accepts(sample.source, &message)) {
+        *error = message + " in: " + sample.source.substr(0, 400);
+        return samples;
+      }
+      samples.push_back(std::move(sample));
+    }
+    return samples;
+  }
+
+  // The outputs of a generator at the end of the top level of `source`. With
+  // the default `max_depth`, nested bodies are empty, so the checks see only
+  // the code of this generator.
+  std::vector<Sample> Generate(std::string_view name, std::string_view source,
+                               int count, std::string* error,
+                               int max_depth = 0) {
+    Generator* generator = generators_->Find(name);
+    if (generator == nullptr) {
+      *error = "no generator " + std::string(name);
+      return {};
+    }
+    return Run(
+        source, count, error,
+        [](fast::Program* root) {
+          return Builder::Slot{&root->body, root->body.size(), root};
+        },
+        [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
+          ctx.max_depth = max_depth;
+          return generator->Generate(ctx, out);
+        });
+  }
+
+ private:
+  Checker* checker_;
+  std::unique_ptr<GeneratorSet> generators_;
+  std::unique_ptr<SyntaxChecker> syntax_;
+};
+
+// --- kinds of callables in protocol hooks ------------------------------------
+
+// A function with a known text in its body.
+fast::FunctionExpression* MarkedFunction(fast::Tree* t, bool uses_super) {
+  std::vector<fast::Statement*> body = {
+      mk::ExprStmt(t, mk::Str(t, "the hook"))};
+  if (uses_super) {
+    body.push_back(
+        mk::Return(t, mk::Member(t, t->New<fast::Super>(), "marker")));
+  }
+  return mk::Function(t, "", {}, std::move(body));
+}
+
+// A position can forbid `arguments`, for example a class field. Then the code
+// must not use it, also if it is the only visible variable of a type.
+void CheckHasVariable(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  tester->Configure({{"codegen.hook.variable_receiver_chance", 1.0},
+                     {"codegen.hook.primitive_receiver_chance", 0.0}});
+  bool agrees = true;
+  bool has_receiver = true;
+  std::string error;
+  tester->Run(
+      "", 1, &error,
+      [](fast::Program* root) {
+        return Builder::Slot{&root->body, root->body.size(), root};
+      },
+      [&](GenContext& ctx, std::vector<fast::Statement*>*) {
+        CodeGen cg(ctx);
+        constexpr int kLast = static_cast<int>(JsType::kIntlLocale);
+        for (int i = 0; i <= kLast; i++) {
+          const JsType type = static_cast<JsType>(i);
+          ctx.visible = {Variable{"arguments", type}};
+          for (const bool has_arguments : {true, false}) {
+            ctx.syntax.has_arguments = has_arguments;
+            agrees = agrees && cg.HasVariable(type) == has_arguments &&
+                     (cg.Variable(type) != nullptr) == has_arguments;
+          }
+        }
+        ctx.visible = {Variable{"arguments", JsType::kObject}};
+        auto* bind = cg.BoundFunction(mk::Id(ctx.tree(), "f"))
+                         ->As<fast::CallExpression>();
+        has_receiver = bind != nullptr && !bind->arguments.empty() &&
+                       bind->arguments[0] != nullptr;
+        return true;
+      });
+  checker->Check("codegen: HasVariable agrees with Variable for each type",
+                 agrees && error.empty(), error);
+  checker->Check("hooks: a bound function has a receiver without `arguments`",
+                 has_receiver, error);
+  tester->Configure({});
+}
+
+void CheckHookCallables(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  constexpr const char* kChance = "codegen.hook.other_callable_chance";
+  // A visible function and an object with a method.
+  constexpr std::string_view kSource =
+      "function visible(a) { return a; }\n"
+      "const holder = {method() { return 1; }};\n";
+  struct Options {
+    CodeGen::HookWork work = CodeGen::HookWork::kAny;
+    bool uses_super = false;
+    bool cannot_throw = false;
+  };
+  int same = 0;
+  bool foreign_ok = true;
+  auto hooks = [&](int count, const Options& options, std::string* error) {
+    same = 0;
+    foreign_ok = true;
+    return tester->Run(
+        kSource, count, error,
+        [](fast::Program* root) {
+          return Builder::Slot{&root->body, root->body.size(), root};
+        },
+        [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
+          CodeGen cg(ctx);
+          fast::Tree* t = ctx.tree();
+          ctx.cannot_throw = options.cannot_throw;
+          fast::FunctionExpression* fn = MarkedFunction(t, options.uses_super);
+          bool foreign = false;
+          fast::Property* hook = cg.HookProperty("next", fn, JsType::kObject,
+                                                 options.work, &foreign);
+          const bool runs =
+              fast::Print(hook->value).find("the hook") != std::string::npos;
+          foreign_ok = foreign_ok && foreign == !runs;
+          same += hook->value == fn && hook->method ? 1 : 0;
+          out->push_back(mk::Const(t, "hooked", mk::Object(t, {hook})));
+          return true;
+        });
+  };
+
+  std::string error;
+  tester->Configure({{kChance, 0.0}});
+  std::vector<Sample> samples = hooks(50, {}, &error);
+  checker->Check("hooks: probability 0 keeps every method",
+                 error.empty() && samples.size() == 50 && same == 50, error);
+
+  tester->Configure({{kChance, 1.0}});
+  samples = hooks(400, {}, &error);
+  std::string missing = FirstMissing(
+      samples, {"next: function() {", "}.bind(", "new Proxy(function() {",
+                "Reflect.apply(", "next: visible", "next: holder.method",
+                ".prototype.", "visible.bind(", "new Proxy(visible, "});
+  checker->Check("hooks: all kinds of callables appear and V8 accepts them",
+                 error.empty() && missing.empty() && same == 0,
+                 error.empty() ? missing : error);
+  checker->Check("hooks: `foreign` tells if the new function still runs",
+                 foreign_ok && samples.size() == 400);
+
+  samples = hooks(200, {.work = CodeGen::HookWork::kKeep}, &error);
+  bool kept = samples.size() == 200;
+  for (const Sample& sample : samples) {
+    kept = kept && Has(sample, "the hook");
+  }
+  checker->Check("hooks: kKeep always runs the new function",
+                 error.empty() && kept && same == 0, error);
+
+  // The function keeps its home object, so V8 accepts `super`.
+  samples = hooks(200, {.uses_super = true}, &error);
+  checker->Check("hooks: a function that uses super stays a method",
+                 error.empty() && samples.size() == 200 &&
+                     !AnyHas(samples, "function() {\n    \"the hook\""),
+                 error);
+
+  // A wrapper around a function that is not a literal can throw.
+  samples = hooks(300, {.cannot_throw = true}, &error);
+  bool safe = samples.size() == 300;
+  for (const Sample& sample : samples) {
+    safe = safe && (Has(sample, "the hook") ||
+                    (!Has(sample, ".bind(") && !Has(sample, "new Proxy(") &&
+                     !Has(sample, "Temporal.") && !Has(sample, "Intl.")));
+  }
+  checker->Check("hooks: the creation cannot throw in a cannot_throw context",
+                 error.empty() && safe, error);
+
+  // Each generator that makes hooks uses other callables for its own hooks.
+  // The methods of object literals are hooks too, but only ObjectDecl keeps
+  // them here. Without the other callables, the texts do not appear.
+  struct HookMaker {
+    const char* generator;
+    std::vector<std::string_view> texts;
+    // The new function of these hooks must run (HookWork::kKeep).
+    std::vector<std::string_view> never = {};
+    bool literal_methods = false;
+  };
+  const HookMaker makers[] = {
+      // Without its own `next`, a loop over the iterable can run forever.
+      {"IterableDecl",
+       {"[Symbol.iterator]: ", "next: ", "return: "},
+       {"next: visible", "next: new Proxy(visible", "next: holder.method",
+        "next: Object."}},
+      {"DisposableDecl", {"[Symbol.dispose]: ", "[Symbol.dispose] = "}},
+      {"AsyncDisposableDecl",
+       {"[Symbol.asyncDispose]: ", "[Symbol.asyncDispose] = "}},
+      {"UsingDecl", {"[Symbol.dispose]: "}},
+      {"ForOfUsing", {"[Symbol.dispose]: "}},
+      {"SymbolHook",
+       {"] = new Proxy(", "value: new Proxy(", "get: new Proxy("}},
+      {"DefineProperty", {"get: new Proxy(", "set: new Proxy("}},
+      // A species must be a constructor.
+      {"PrototypeSet",
+       {"[Symbol.species]: new Proxy(function() {", "  return [];\n}.bind("},
+       {"[Symbol.species]: visible.bind(", "[Symbol.species]: holder.method"}},
+      {"KeyedIc", {"get: new Proxy(", "set: new Proxy("}},
+      {"ObjectDecl",
+       {"valueOf: new Proxy(", "toString: new Proxy("},
+       {},
+       /*literal_methods=*/true},
+  };
+  for (const HookMaker& maker : makers) {
+    std::vector<std::pair<const char*, double>> values = {{kChance, 1.0}};
+    if (!maker.literal_methods) {
+      values.emplace_back("codegen.object.method_chance", 0.0);
+    }
+    tester->Configure(values);
+    error.clear();
+    samples = tester->Generate(maker.generator, kSource, 600, &error);
+    missing = FirstMissing(samples, maker.texts);
+    for (std::string_view text : maker.never) {
+      if (AnyHas(samples, text)) {
+        missing = "a sample contains: " + std::string(text);
+      }
+    }
+    values[0].second = 0.0;
+    tester->Configure(values);
+    std::vector<Sample> plain =
+        tester->Generate(maker.generator, kSource, 600, &error);
+    for (std::string_view text : maker.texts) {
+      if (AnyHas(plain, text)) {
+        missing = "also without other callables: " + std::string(text);
+      }
+    }
+    const std::string check =
+        std::string("hooks: ") + maker.generator + " uses other callables";
+    checker->Check(check.c_str(), error.empty() && missing.empty(),
+                   error.empty() ? missing : error);
+  }
+  tester->Configure({});
+}
+
+// The disposal of a foreign hook can fail, so the generators for `using` put
+// it into a try statement.
+void CheckUsingGuards(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  // The try statements that are not needed are off. A hook that keeps the new
+  // function has a function literal. The proxies and the bind() calls of the
+  // other hooks have none.
+  const std::vector<std::pair<const char*, double>> values = {
+      {"codegen.hook.other_callable_chance", 0.5},
+      {"codegen.hook.apply_trap_chance", 0.0},
+      {"codegen.hook.bound_arguments_chance", 0.0},
+      {"codegen.object.method_chance", 0.0},
+      {"generators.UsingDecl.guard_chance", 0.0},
+      {"generators.UsingDecl.nullish_chance", 0.0},
+      {"generators.UsingDecl.stack_chance", 0.0}};
+  constexpr std::string_view kFunctions =
+      "function visible(a) { return a; }\n"
+      "const holder = {method() { return 1; }};\n";
+  std::string error;
+  for (const char* name : {"UsingDecl", "ForOfUsing"}) {
+    tester->Configure(values);
+    std::vector<Sample> samples =
+        tester->Generate(name, kFunctions, 300, &error);
+    int guarded = 0;
+    bool ok = error.empty() && samples.size() == 300;
+    for (const Sample& sample : samples) {
+      bool foreign = false;
+      fast::Walk(sample.generated.back(), [&](fast::Node* node) {
+        auto* property = node->As<fast::Property>();
+        if (property == nullptr || !property->computed ||
+            fast::Print(property->key) != "Symbol.dispose") {
+          return true;
+        }
+        bool literal = false;
+        fast::Walk(property->value, [&](fast::Node* n) {
+          literal = literal || n->Is<fast::FunctionExpression>();
+          return !literal;
+        });
+        foreign = foreign || !literal;
+        return false;
+      });
+      const bool in_try = sample.generated.back()->Is<fast::TryStatement>();
+      ok = ok && in_try == foreign;
+      guarded += in_try ? 1 : 0;
+    }
+    const std::string check =
+        std::string("hooks: ") + name + " guards a disposal that can fail";
+    checker->Check(check.c_str(), ok && guarded > 0 && guarded < 300, error);
+  }
+
+  // The same for a visible disposable. A class field with the symbol counts.
+  auto reused = [&](std::string_view source, bool expect_try) {
+    tester->Configure(values);
+    TunableRegistry::Instance().Set("generators.UsingDecl.reuse_chance", 1.0,
+                                    &error);
+    std::vector<Sample> samples =
+        tester->Generate("UsingDecl", source, 50, &error);
+    bool ok = error.empty() && samples.size() == 50;
+    for (const Sample& sample : samples) {
+      ok = ok && Has(sample, " = held;") &&
+           sample.generated.back()->Is<fast::TryStatement>() == expect_try;
+    }
+    return ok;
+  };
+  checker->Check("hooks: `using` guards a visible value with a foreign hook",
+                 reused("const held = {[Symbol.dispose]: Math.max};", true) &&
+                     reused("class D { [Symbol.dispose] = Math.max; }\n"
+                            "const held = new D();",
+                            true),
+                 error);
+  checker->Check("hooks: `using` does not guard a visible dispose method",
+                 reused("const held = {[Symbol.dispose]() {}};", false) &&
+                     reused("class D { [Symbol.dispose]() {} }\n"
+                            "const held = new D();",
+                            false),
+                 error);
+  tester->Configure({});
+}
+
+}  // namespace
+
+void RunShapeChecks(Checker* checker) {
+  ShapeTester tester(checker);
+  if (!tester.ready()) {
+    return;
+  }
+  CheckHasVariable(&tester);
+  CheckHookCallables(&tester);
+  CheckUsingGuards(&tester);
+}
+
+}  // namespace redline

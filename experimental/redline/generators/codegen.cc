@@ -644,10 +644,20 @@ REDLINE_TUNABLE(kVariableRecentWindow, "codegen.variable.recent_window", 4, 1,
                 "number of leading candidates considered when preferring "
                 "recently declared variables");
 
+namespace {
+
+// False for `arguments` where the syntax does not allow it, for example in a
+// class field.
+bool CanName(const GenContext& ctx, const redline::Variable& v) {
+  return v.name != "arguments" || ctx.syntax.has_arguments;
+}
+
+}  // namespace
+
 fast::Identifier* CodeGen::Variable(JsType type) {
   std::vector<const redline::Variable*> candidates;
   for (const redline::Variable& v : ctx_.visible) {
-    if (v.name == "arguments" && !ctx_.syntax.has_arguments) {
+    if (!CanName(ctx_, v)) {
       continue;
     }
     if (type == JsType::kUnknown || v.type == type) {
@@ -696,7 +706,7 @@ fast::Identifier* CodeGen::MutableVariable(JsType type) {
 
 bool CodeGen::HasVariable(JsType type) {
   for (const redline::Variable& v : ctx_.visible) {
-    if (type == JsType::kUnknown || v.type == type) {
+    if (CanName(ctx_, v) && (type == JsType::kUnknown || v.type == type)) {
       return true;
     }
   }

@@ -319,6 +319,11 @@ An epoch-cached `ModuleIndex` stores bundle paths, export tables, and memoized i
 `CodeGen::TypedReceiver()` and typed `PropertyLoad` cover module namespaces. Strict mutating generators redirect away from namespaces while keeping a try-guarded tail (`codegen.namespace.mutation_tail_chance`).
 `PrivateAccess` and `SuperAccess` use the private names of the enclosing classes and the home object of the enclosing method.
 
+**Protocol hooks.** The specification only needs IsCallable for a hook, for example for `Symbol.iterator`, `next`, `then` or `valueOf`. A species is an exception: it needs IsConstructor.
+`CodeGen::HookCallable()` (`generators/codegen_callable.cc`) sometimes replaces the new function of a hook with another callable (`codegen.hook.other_callable_chance`).
+That is a bound function, a proxy, a visible function, a builtin function of the model, or a method of another object.
+Code that needs the new function to run, for example a `next` that ends the iteration, uses `HookWork::kKeep`. Then only the bound functions, the proxies and the methods of new objects remain.
+
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.
 `adaptive` moves the weights toward the components with a higher recent yield (`core/adaptive_selector.h`).
 With `reward: edges`, the yield is new edges per target execution spent. These executions include the reruns, the minimizer tests and the crash triage of the results.

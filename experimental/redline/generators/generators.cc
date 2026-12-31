@@ -3504,8 +3504,12 @@ GEN(LazyDeopt) {
       target = mk::Index(t, mk::Id(t, obj_name),
                          mk::Member(t, mk::Id(t, "Symbol"), "toPrimitive"));
     }
-    Push(out, cg.Stmt(mk::Assign(
-                  t, target, mk::Function(t, "", {}, std::move(hook_body)))));
+    // The hook must run, because it requests the deoptimization.
+    Push(out,
+         cg.Stmt(mk::Assign(
+             t, target,
+             cg.HookCallable(mk::Function(t, "", {}, std::move(hook_body)),
+                             JsType::kUnknown, CodeGen::HookWork::kKeep))));
   } else {
     max_depth = r.Range(2, kLazyDeoptMaxDepth.AsInt());
   }
@@ -3769,7 +3773,11 @@ void EmitSpeciesOverride(GenContext& ctx, CodeGen& cg, Statements* out) {
                       : r.Pick({"Array", "Object", "Uint8Array"}));
       break;
     default:
-      ctor = mk::Function(t, "", {}, {mk::Return(t, mk::Array(t, {}))});
+      // A species needs IsConstructor. A bound function or a proxy is a
+      // constructor if its target is one.
+      ctor = cg.HookCallable(
+          mk::Function(t, "", {}, {mk::Return(t, mk::Array(t, {}))}),
+          CodeGen::HookResult("species"), CodeGen::HookWork::kKeep);
       break;
   }
   if (ctor == nullptr) {
@@ -3875,14 +3883,15 @@ GEN(DefineProperty) {
     GenContext nested = ctx.Nested(true, false, false, false);
     CodeGen inner(nested);
     Statements getter = {mk::Return(t, inner.Value(JsType::kUnknown, 1))};
-    descriptor.push_back(
-        mk::Prop(t, "get", mk::Function(t, "", {}, std::move(getter))));
+    descriptor.push_back(mk::Prop(
+        t, "get", cg.HookCallable(mk::Function(t, "", {}, std::move(getter)))));
     if (r.Coin()) {
       std::string_view p = ctx.builder.FreshName("v");
       Statements setter = {inner.Stmt(
           mk::Assign(t, mk::Member(t, mk::This(t), "x"), mk::Id(t, p)))};
-      descriptor.push_back(
-          mk::Prop(t, "set", mk::Function(t, "", {p}, std::move(setter))));
+      descriptor.push_back(mk::Prop(
+          t, "set",
+          cg.HookCallable(mk::Function(t, "", {p}, std::move(setter)))));
     }
   } else {
     descriptor.push_back(mk::Prop(t, "value", cg.Value(JsType::kUnknown, 1)));
@@ -3931,19 +3940,15 @@ GEN(ValueOfOverride) {
   CodeGen inner(nested);
   Expression* fn = mk::ArrowExpr(
       t, {}, inner.Value(r.Coin() ? JsType::kNumber : JsType::kUnknown, 1));
-  Expression* target = nullptr;
-  switch (r.Index(3)) {
-    case 0:
-      target = mk::Member(t, object, "valueOf");
-      break;
-    case 1:
-      target = mk::Member(t, object, "toString");
-      break;
-    default:
-      target = mk::Index(t, object,
-                         mk::Member(t, mk::Id(t, "Symbol"), "toPrimitive"));
-      break;
-  }
+  static constexpr std::string_view kHooks[] = {"valueOf", "toString",
+                                                "Symbol.toPrimitive"};
+  const std::string_view name = kHooks[r.Index(std::size(kHooks))];
+  Expression* target = cg.Property(object, name);
+  bool foreign = false;
+  fn = cg.HookCallable(fn, CodeGen::HookResult(name), CodeGen::HookWork::kAny,
+                       &foreign);
+  // The conversion throws if such a function returns an object.
+  wrap_in_try = wrap_in_try || foreign;
   Statements body;
   Statements* dest = wrap_in_try ? &body : out;
   Push(dest, cg.Stmt(mk::Assign(t, target, fn)));
@@ -5362,33 +5367,38 @@ GEN(GeneratorIterate) {
                      mk::Object(t, {mk::Prop(t, "done", mk::Bool(t, true))}))),
       };
       std::vector<Node*> iter_methods = {
-          mk::Method(t, "next", mk::Function(t, "", {}, std::move(next_body))),
-          mk::Method(
-              t, "return",
+          cg.HookProperty("next", mk::Function(t, "", {}, std::move(next_body)),
+                          CodeGen::HookResult("next"),
+                          CodeGen::HookWork::kKeep),
+          cg.HookProperty(
+              "return",
               mk::Function(
                   t, "", {},
                   {mk::Return(
                       t, mk::Object(
-                             t, {mk::Prop(t, "done", mk::Bool(t, true))}))})),
+                             t, {mk::Prop(t, "done", mk::Bool(t, true))}))}),
+              CodeGen::HookResult("return"), CodeGen::HookWork::kKeep),
       };
       if (r.Coin()) {
-        iter_methods.push_back(mk::Method(
-            t, "throw",
+        iter_methods.push_back(cg.HookProperty(
+            "throw",
             mk::Function(
                 t, "", {err_p},
                 {mk::Return(
-                    t, mk::Object(
-                           t, {mk::Prop(t, "value", mk::Id(t, err_p)),
-                               mk::Prop(t, "done", mk::Bool(t, false))}))})));
+                    t,
+                    mk::Object(t, {mk::Prop(t, "value", mk::Id(t, err_p)),
+                                   mk::Prop(t, "done", mk::Bool(t, false))}))}),
+            CodeGen::HookResult("throw"), CodeGen::HookWork::kKeep));
       }
       FunctionExpression* sym_iter =
           mk::Function(t, "", {},
                        {mk::Let(t, cnt, mk::Num(t, 2)),
                         mk::Return(t, mk::Object(t, std::move(iter_methods)))});
-      Property* prop = mk::Prop(
-          t, mk::Member(t, mk::Id(t, "Symbol"), "iterator"), sym_iter, true);
-      prop->method = true;
-      sync_iterable = mk::Object(t, {prop});
+      sync_iterable = mk::Object(
+          t, {cg.HookProperty(mk::Member(t, mk::Id(t, "Symbol"), "iterator"),
+                              /*computed=*/true, sym_iter,
+                              CodeGen::HookResult("iterator"),
+                              CodeGen::HookWork::kKeep)});
     }
     Statement* del_stmt =
         inner.Stmt(mk::Yield(t, sync_iterable, /*delegate=*/true));

@@ -166,6 +166,14 @@ Expression* SymbolHook(CodeGen& cg, Tree* t, const std::string& key) {
   return mk::Function(t, "", {"hint"}, std::move(body));
 }
 
+// SymbolHook(), or another callable in place of a new function.
+Expression* InstalledHook(CodeGen& cg, Tree* t, const std::string& key) {
+  Expression* hook = SymbolHook(cg, t, key);
+  return hook->Is<FunctionExpression>()
+             ? cg.HookCallable(hook, CodeGen::HookResult(key))
+             : hook;
+}
+
 }  // namespace
 
 ProbingMutator::ProbingMutator()
@@ -331,15 +339,15 @@ int ProbingMutator::Apply(Builder& b, const std::vector<ExploreProbe>& probes,
         if (hit.key.starts_with("Symbol.")) {
           replacement.push_back(
               mk::ExprStmt(t, mk::Assign(t, Target(t, probe.variable, hit.key),
-                                         SymbolHook(cg, t, hit.key))));
+                                         InstalledHook(cg, t, hit.key))));
         } else if (r.Chance(kProbingAccessorChance())) {
           // Object.defineProperty(v, "key", {get() {...}, set(x) {...},
           // configurable: true})
           std::vector<Statement*> getter_body = {
               mk::Return(t, SelectPropertyValue(gen, cg, t, hit.key))};
           std::vector<Node*> descriptor;
-          descriptor.push_back(mk::Method(
-              t, "get", mk::Function(t, "", {}, std::move(getter_body))));
+          descriptor.push_back(cg.HookProperty(
+              "get", mk::Function(t, "", {}, std::move(getter_body))));
           if (hit.kind == "set" || r.Coin()) {
             std::string_view param = b.FreshName("x");
             std::vector<Statement*> setter_body;
@@ -348,9 +356,8 @@ int ProbingMutator::Apply(Builder& b, const std::vector<ExploreProbe>& probes,
               setter_body.push_back(
                   mk::ExprStmt(t, mk::Assign(t, sink, mk::Id(t, param))));
             }
-            descriptor.push_back(mk::Method(
-                t, "set",
-                mk::Function(t, "", {param}, std::move(setter_body))));
+            descriptor.push_back(cg.HookProperty(
+                "set", mk::Function(t, "", {param}, std::move(setter_body))));
           }
           descriptor.push_back(mk::Prop(t, "configurable", mk::Bool(t, true)));
           descriptor.push_back(

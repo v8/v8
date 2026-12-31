@@ -176,37 +176,46 @@ bool IsWellKnownSymbol(const Expression* key, std::string_view name) {
          property->name == name;
 }
 
-// The member `[key](...) {...}` of an object literal.
-Property* ComputedMethod(Tree* t, Expression* key, FunctionExpression* fn) {
-  Property* p = mk::Prop(t, key, fn, /*computed=*/true);
-  p->method = true;
-  return p;
+// The hook `Symbol.<name>` of an object literal: `[key](...) {...}`, or
+// `[key]: f` for another callable (see CodeGen::HookCallable).
+Property* SymbolHookProperty(CodeGen& cg, std::string_view name,
+                             FunctionExpression* fn, bool* foreign = nullptr) {
+  return cg.HookProperty(WellKnownSymbol(cg.tree(), name), /*computed=*/true,
+                         fn, CodeGen::HookResult(name), CodeGen::HookWork::kAny,
+                         foreign);
 }
 
-// True if the object literal has a computed method keyed `Symbol.<name>`.
-bool HasSymbolMethod(const ObjectExpression* object, std::string_view name) {
+// The value of the object literal under the computed key `Symbol.<name>`, or
+// nullptr.
+const Expression* SymbolHookOf(const ObjectExpression* object,
+                               std::string_view name) {
   for (const Node* node : object->properties) {
     const auto* p = node->As<Property>();
     if (p != nullptr && p->computed && IsWellKnownSymbol(p->key, name)) {
-      return true;
+      return p->value;
     }
   }
-  return false;
+  return nullptr;
 }
 
-// True if the class has an instance method keyed `Symbol.<name>`.
-bool HasSymbolMethod(const ClassData* cls, std::string_view name) {
+// The instance method or the field initializer of the class under the
+// computed key `Symbol.<name>`, or nullptr.
+const Expression* SymbolHookOf(const ClassData* cls, std::string_view name) {
   if (cls->body == nullptr) {
-    return false;
+    return nullptr;
   }
   for (const Node* node : cls->body->members) {
-    const auto* m = node->As<MethodDefinition>();
-    if (m != nullptr && m->computed && !m->is_static &&
-        IsWellKnownSymbol(m->key, name)) {
-      return true;
+    if (const auto* m = node->As<MethodDefinition>()) {
+      if (m->computed && !m->is_static && IsWellKnownSymbol(m->key, name)) {
+        return m->value;
+      }
+    } else if (const auto* f = node->As<PropertyDefinition>()) {
+      if (f->computed && !f->is_static && IsWellKnownSymbol(f->key, name)) {
+        return f->value;
+      }
     }
   }
-  return false;
+  return nullptr;
 }
 
 // The initializer of a visible variable: the `init` of `let/const/var name =
@@ -273,57 +282,72 @@ const ClassData* ClassOf(GenContext& ctx, std::string_view name) {
 }
 
 // The disposal that a value supports, judged from its initializer.
-enum class Disposal { kNone, kSync, kAsync };
+struct Disposal {
+  enum Kind { kNone, kSync, kAsync };
+  Kind kind = kNone;
+  // The hook is not a function literal. The disposal can fail.
+  bool may_fail = false;
+};
+
+// The disposal that the hooks of an object literal or of a class give.
+template <typename T>
+Disposal DisposalOfHooks(const T* owner) {
+  Disposal::Kind kind = Disposal::kSync;
+  const Expression* hook = SymbolHookOf(owner, "dispose");
+  if (hook == nullptr) {
+    kind = Disposal::kAsync;
+    hook = SymbolHookOf(owner, "asyncDispose");
+  }
+  if (hook == nullptr) {
+    return Disposal();
+  }
+  return Disposal{kind, !hook->Is<FunctionExpression>()};
+}
 
 Disposal DisposalOf(GenContext& ctx, const Expression* init) {
   if (init == nullptr) {
-    return Disposal::kNone;
+    return Disposal();
   }
   if (const auto* object = init->As<ObjectExpression>()) {
-    if (HasSymbolMethod(object, "dispose")) {
-      return Disposal::kSync;
-    }
-    return HasSymbolMethod(object, "asyncDispose") ? Disposal::kAsync
-                                                   : Disposal::kNone;
+    return DisposalOfHooks(object);
   }
   const auto* n = init->As<NewExpression>();
   if (n == nullptr || n->callee == nullptr) {
-    return Disposal::kNone;
+    return Disposal();
   }
   const ClassData* cls = nullptr;
   if (const auto* callee = n->callee->As<Identifier>()) {
     if (callee->name == "DisposableStack") {
-      return Disposal::kSync;
+      return Disposal{Disposal::kSync, false};
     }
     if (callee->name == "AsyncDisposableStack") {
-      return Disposal::kAsync;
+      return Disposal{Disposal::kAsync, false};
     }
     cls = ClassOf(ctx, callee->name);
   } else if (const auto* expression = n->callee->As<ClassExpression>()) {
     cls = expression;
   }
-  if (cls == nullptr) {
-    return Disposal::kNone;
-  }
-  if (HasSymbolMethod(cls, "dispose")) {
-    return Disposal::kSync;
-  }
-  return HasSymbolMethod(cls, "asyncDispose") ? Disposal::kAsync
-                                              : Disposal::kNone;
+  return cls != nullptr ? DisposalOfHooks(cls) : Disposal();
 }
+
+// A visible variable that holds a disposable value.
+struct DisposableVariable {
+  std::string_view name;
+  bool may_fail = false;  // see Disposal
+};
 
 // The visible variables that hold disposable values. With `async_ok`, the
 // values that have only [Symbol.asyncDispose] count too (`await using`).
-std::vector<std::string_view> VisibleDisposables(GenContext& ctx,
-                                                 bool async_ok) {
-  std::vector<std::string_view> names;
+std::vector<DisposableVariable> VisibleDisposables(GenContext& ctx,
+                                                   bool async_ok) {
+  std::vector<DisposableVariable> variables;
   for (const Variable& v : ctx.visible) {
-    Disposal d = DisposalOf(ctx, InitializerOf(ctx, v));
-    if (d == Disposal::kSync || (async_ok && d == Disposal::kAsync)) {
-      names.push_back(v.name);
+    const Disposal d = DisposalOf(ctx, InitializerOf(ctx, v));
+    if (d.kind == Disposal::kSync || (async_ok && d.kind == Disposal::kAsync)) {
+      variables.push_back({v.name, d.may_fail});
     }
   }
-  return names;
+  return variables;
 }
 
 // True for `new ArrayBuffer(n, {maxByteLength: m})` and for the same with a
@@ -699,23 +723,26 @@ bool GenIterableDecl(GenContext& ctx, CodeGen& cg, Statements* out) {
                                 mk::Binary(t, BinaryOp::kLessThan,
                                            mk::Id(t, counter), mk::Num(t, 0))),
                        mk::Prop(t, "value", value)})));
+    // Without this counter, a loop over the iterable does not end.
     std::vector<Node*> iterator = {
-        mk::Method(t, "next", mk::Function(t, "", {}, std::move(next_body)))};
+        cg.HookProperty("next", mk::Function(t, "", {}, std::move(next_body)),
+                        CodeGen::HookResult("next"), CodeGen::HookWork::kKeep)};
     if (r.Chance(kIterableDeclReturnChance())) {
-      iterator.push_back(mk::Method(
-          t, "return",
+      iterator.push_back(cg.HookProperty(
+          "return",
           mk::Function(
               t, "", {},
-              {mk::Return(t, mk::Object(t, {mk::Prop(t, "done",
-                                                     mk::Bool(t, true))}))})));
+              {mk::Return(
+                  t, mk::Object(t, {mk::Prop(t, "done", mk::Bool(t, true))}))}),
+          CodeGen::HookResult("return")));
     }
     method = mk::Function(
         t, "", {},
         {mk::Let(t, counter, mk::Num(t, static_cast<double>(count))),
          mk::Return(t, mk::Object(t, std::move(iterator)))});
   }
-  Expression* iterable = mk::Object(
-      t, {ComputedMethod(t, WellKnownSymbol(t, "iterator"), method)});
+  Expression* iterable =
+      mk::Object(t, {SymbolHookProperty(cg, "iterator", method)});
   Push(out, cg.Declare(iterable, JsType::kObject, "it"));
   return true;
 }
@@ -767,6 +794,30 @@ FunctionExpression* DisposeMethod(GenContext& ctx, CodeGen& cg, bool is_async,
   return mk::Function(t, "", {}, std::move(body), is_async, false);
 }
 
+// The hook `Symbol.<name>` of a class body: a method, or a field for another
+// callable. A field initializer has no `arguments`, and it runs in `new C()`.
+Node* SymbolHookMember(GenContext& ctx, std::string_view name,
+                       FunctionExpression* fn) {
+  Tree* t = T(ctx);
+  GenContext field_ctx = ctx.Nested(true, true, false, false);
+  field_ctx.syntax.strict = true;
+  field_ctx.syntax.in_class_field = true;
+  field_ctx.syntax.has_arguments = false;
+  field_ctx.cannot_throw = ctx.cannot_throw;
+  CodeGen cg(field_ctx);
+  Expression* callable = cg.HookCallable(fn, CodeGen::HookResult(name));
+  if (callable == fn) {
+    MethodDefinition* method = mk::ClassMethod(t, WellKnownSymbol(t, name), fn,
+                                               MethodKind::kMethod, false);
+    method->computed = true;
+    return method;
+  }
+  PropertyDefinition* field =
+      mk::ClassField(t, WellKnownSymbol(t, name), callable, false);
+  field->computed = true;
+  return field;
+}
+
 // A value with [Symbol.dispose] (or [Symbol.asyncDispose]). It is an object
 // literal, after Fuzzilli's DisposableGenerator and AsyncDisposableGenerator
 // (CodeGenerators.swift:3574, :3583). Or it is an instance of a class with
@@ -783,17 +834,14 @@ bool GenDisposableValue(GenContext& ctx, CodeGen& cg, Statements* out,
   FunctionExpression* method = DisposeMethod(ctx, cg, async_method, in_class);
   if (in_class) {
     std::string_view cls = ctx.builder.FreshName("D");
-    MethodDefinition* member = mk::ClassMethod(
-        t, WellKnownSymbol(t, symbol), method, MethodKind::kMethod, false);
-    member->computed = true;
-    Push(out, mk::ClassDecl(t, cls, nullptr, {member}));
+    Push(out, mk::ClassDecl(t, cls, nullptr,
+                            {SymbolHookMember(ctx, symbol, method)}));
     ctx.Declare(cls, JsType::kClass);
     Push(out, cg.Declare(mk::New(t, mk::Id(t, cls), {}), JsType::kObject,
                          is_async ? "ad" : "d"));
     return true;
   }
-  Expression* value =
-      mk::Object(t, {ComputedMethod(t, WellKnownSymbol(t, symbol), method)});
+  Expression* value = mk::Object(t, {SymbolHookProperty(cg, symbol, method)});
   Push(out, cg.Declare(value, JsType::kObject, is_async ? "ad" : "d"));
   return true;
 }
@@ -1669,8 +1717,8 @@ bool GenStringCodecSearch(GenContext& ctx, CodeGen& cg, Statements* out) {
             t, "", {p0, p1},
             {mk::Return(t, mk::Binary(t, BinaryOp::kAdd, mk::Id(t, p1),
                                       mk::Id(t, p0)))});
-        Expression* replacer = mk::Object(
-            t, {ComputedMethod(t, WellKnownSymbol(t, "replace"), hook)});
+        Expression* replacer =
+            mk::Object(t, {SymbolHookProperty(cg, "replace", hook)});
         emit_guarded(mk::CallMethod(t, mk::Id(t, subj), "replace",
                                     {replacer, mk::Str(t, repl_lit)}),
                      JsType::kString, "r");
@@ -2503,10 +2551,12 @@ bool GenOptimizedViewOps(GenContext& ctx, CodeGen& cg, Statements* out) {
         emit_try(mk::Assign(t, mk::Index(t, mk::Id(t, ta), mk::Num(t, 1)),
                             elem_lit(kind_a.bigint, 2)));
         Expression* ctor_obj = mk::Object(
-            t,
-            {mk::Prop(t, WellKnownSymbol(t, "species"),
-                      mk::Function(t, "", {}, {mk::Return(t, mk::Id(t, ta))}),
-                      /*computed=*/true)});
+            t, {mk::Prop(
+                   t, WellKnownSymbol(t, "species"),
+                   cg.HookCallable(
+                       mk::Function(t, "", {}, {mk::Return(t, mk::Id(t, ta))}),
+                       JsType::kUnknown, CodeGen::HookWork::kKeep),
+                   /*computed=*/true)});
         emit_try(mk::Assign(t, mk::Member(t, mk::Id(t, ta), "constructor"),
                             ctor_obj));
         if (r.Coin()) {
@@ -2646,17 +2696,22 @@ REDLINE_TUNABLE(kUsingGuardChance, "generators.UsingDecl.guard_chance", 0.3, 0,
                 "error of the dispose method does not end the program");
 
 // A value for `using` (or `await using`): a visible disposable, a new one,
-// a new DisposableStack, null or undefined.
-Expression* UsingOperand(GenContext& ctx, CodeGen& cg, bool is_await) {
+// a new DisposableStack, null or undefined. *may_fail becomes true if the
+// disposal calls a function that is not a dispose method.
+Expression* UsingOperand(GenContext& ctx, CodeGen& cg, bool is_await,
+                         bool* may_fail) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
   if (r.Chance(kUsingNullishChance())) {
     return cg.Nullish();
   }
   if (r.Chance(kUsingReuseChance())) {
-    std::vector<std::string_view> names = VisibleDisposables(ctx, is_await);
-    if (!names.empty()) {
-      return mk::Id(t, r.Pick(names));
+    std::vector<DisposableVariable> variables =
+        VisibleDisposables(ctx, is_await);
+    if (!variables.empty()) {
+      const DisposableVariable& v = r.Pick(variables);
+      *may_fail = *may_fail || v.may_fail;
+      return mk::Id(t, v.name);
     }
   }
   if (r.Chance(kUsingStackChance())) {
@@ -2668,10 +2723,11 @@ Expression* UsingOperand(GenContext& ctx, CodeGen& cg, bool is_await) {
   const bool async_symbol = is_await && r.Coin();
   FunctionExpression* method =
       DisposeMethod(ctx, cg, async_symbol && r.Coin(), /*in_class=*/false);
-  return mk::Object(
-      t, {ComputedMethod(
-             t, WellKnownSymbol(t, async_symbol ? "asyncDispose" : "dispose"),
-             method)});
+  bool foreign = false;
+  Property* hook = SymbolHookProperty(
+      cg, async_symbol ? "asyncDispose" : "dispose", method, &foreign);
+  *may_fail = *may_fail || foreign;
+  return mk::Object(t, {hook});
 }
 
 // `{ using x = <disposable>; ... }`: code with x visible, then the disposal
@@ -2681,7 +2737,8 @@ Expression* UsingOperand(GenContext& ctx, CodeGen& cg, bool is_await) {
 bool UsingBlock(GenContext& ctx, CodeGen& cg, Statements* out, bool is_await) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
-  Expression* init = UsingOperand(ctx, cg, is_await);
+  bool may_fail = false;
+  Expression* init = UsingOperand(ctx, cg, is_await, &may_fail);
   std::string_view name =
       ctx.builder.FreshName(is_await ? "await_using_var" : "using_var");
   GenContext inner = ctx.Inner(false, false);
@@ -2694,7 +2751,7 @@ bool UsingBlock(GenContext& ctx, CodeGen& cg, Statements* out, bool is_await) {
        icg.Body(inner, 1 + r.SmallCount(kUsingMaxStatements.AsInt() - 1))) {
     body.push_back(s);
   }
-  if (r.Chance(kUsingGuardChance())) {
+  if (r.Chance(kUsingGuardChance()) || may_fail) {
     Push(out, mk::Try(t, std::move(body), ctx.builder.FreshName("e"), {}));
   } else {
     Push(out, mk::Block(t, std::move(body)));
@@ -2725,8 +2782,11 @@ bool GenForOfUsing(GenContext& ctx, CodeGen& cg, Statements* out) {
   const bool for_await = in_async && r.Coin();
   const int count = 1 + r.SmallCount(kForOfUsingMaxValues.AsInt() - 1);
   std::vector<Expression*> values;
+  values.reserve(static_cast<size_t>(count));
+  bool may_fail = false;
   for (int k = 0; k < count; k++) {
-    values.push_back(UsingOperand(ctx, cg, await_using || for_await));
+    values.push_back(
+        UsingOperand(ctx, cg, await_using || for_await, &may_fail));
   }
   Expression* iterable = nullptr;
   if (for_await && r.Chance(kForOfUsingGeneratorChance())) {
@@ -2751,7 +2811,7 @@ bool GenForOfUsing(GenContext& ctx, CodeGen& cg, Statements* out) {
   Statement* loop = mk::ForOf(
       t, await_using ? VariableKind::kAwaitUsing : VariableKind::kUsing, name,
       iterable, mk::Block(t, std::move(body)), for_await);
-  if (r.Chance(kUsingGuardChance())) {
+  if (r.Chance(kUsingGuardChance()) || may_fail) {
     Push(out, mk::Try(t, {loop}, ctx.builder.FreshName("e"), {}));
   } else {
     Push(out, loop);
@@ -2834,7 +2894,7 @@ bool GenDisposableStackOps(GenContext& ctx, CodeGen& cg, Statements* out) {
       case 0:
         // use() takes a disposable, null or undefined. It returns it.
         call = mk::CallMethod(t, mk::Id(t, stack), "use",
-                              {UsingOperand(ctx, cg, is_async)});
+                              {UsingOperand(ctx, cg, is_async, &may_throw)});
         may_throw = true;  // the dispose method may throw
         break;
       case 1:
