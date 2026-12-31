@@ -19,6 +19,7 @@
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/fast/lexer.h"
 #include "experimental/redline/fast/printer.h"
+#include "experimental/redline/generators/parse_sinks.h"
 
 namespace redline {
 
@@ -48,7 +49,6 @@ using fast::Tree;
 using fast::TryStatement;
 
 constexpr std::string_view kStrictPrefix = "'use strict'; ";
-constexpr std::string_view kDataUrlPrefix = "data:text/javascript,";
 constexpr std::string_view kEditChars =
     "abcxyz0189 _-.,;:/\\'\"`$#@!?%&*+=<>()[]{}|~^\n";
 
@@ -122,16 +122,6 @@ struct LexToken {
 struct ParseTarget {
   StringLiteral* literal = nullptr;
   bool is_data_url = false;
-};
-
-enum class ParseSink {
-  kDirectEval,
-  kIndirectEval,
-  kFunction,
-  kAsyncFunction,
-  kGeneratorFunction,
-  kAsyncGeneratorFunction,
-  kModuleImport,
 };
 
 bool IsPunctuatorTok(Tok tok) {
@@ -718,12 +708,6 @@ std::string MutateSource(Random& r, std::string_view input,
   return result;
 }
 
-ParseSink PickParseSink(Random& r) {
-  const std::vector<double> weights = {
-      1.0, 1.0, 1.0, 1.0, 1.0, 1.0, kModuleImportWeight()};
-  return static_cast<ParseSink>(r.Weighted(weights));
-}
-
 const char* SinkName(ParseSink sink) {
   switch (sink) {
     case ParseSink::kDirectEval:
@@ -742,65 +726,6 @@ const char* SinkName(ParseSink sink) {
       return "import";
   }
   return "eval";
-}
-
-Expression* MakeFunctionCtor(Tree* t, bool is_async, bool is_generator) {
-  return mk::Member(t, mk::Function(t, "", {}, {}, is_async, is_generator),
-                    "constructor");
-}
-
-std::vector<Expression*> MakeCtorArgs(Tree* t, const std::string& source,
-                                      const std::string* params) {
-  std::vector<Expression*> args;
-  if (params != nullptr) {
-    args.push_back(mk::Str(t, *params));
-  }
-  args.push_back(mk::Str(t, source));
-  return args;
-}
-
-Statement* BuildGuardedParseCall(Tree* t, ParseSink sink,
-                                 const std::string& source,
-                                 const std::string* params) {
-  Expression* expr = nullptr;
-  switch (sink) {
-    case ParseSink::kDirectEval:
-      expr = mk::Call(t, mk::Id(t, "eval"), {mk::Str(t, source)});
-      break;
-    case ParseSink::kIndirectEval:
-      expr = mk::Call(t, mk::Seq(t, {mk::Num(t, 0), mk::Id(t, "eval")}),
-                      {mk::Str(t, source)});
-      break;
-    case ParseSink::kFunction:
-      expr = mk::New(t, mk::Id(t, "Function"), MakeCtorArgs(t, source, params));
-      break;
-    case ParseSink::kAsyncFunction:
-      expr = mk::Call(t, MakeFunctionCtor(t, true, false),
-                      MakeCtorArgs(t, source, params));
-      break;
-    case ParseSink::kGeneratorFunction:
-      expr = mk::Call(t, MakeFunctionCtor(t, false, true),
-                      MakeCtorArgs(t, source, params));
-      break;
-    case ParseSink::kAsyncGeneratorFunction:
-      expr = mk::Call(t, MakeFunctionCtor(t, true, true),
-                      MakeCtorArgs(t, source, params));
-      break;
-    case ParseSink::kModuleImport: {
-      std::string url(kDataUrlPrefix);
-      url.append(source);
-      Expression* imp = mk::DynImport(t, mk::Str(t, url));
-      expr = mk::CallMethod(t, imp, "catch", {mk::Arrow(t, {}, {})});
-      break;
-    }
-  }
-  return mk::Try(t, {mk::ExprStmt(t, expr)}, "", {});
-}
-
-bool IsFunctionSink(ParseSink sink) {
-  return sink == ParseSink::kFunction || sink == ParseSink::kAsyncFunction ||
-         sink == ParseSink::kGeneratorFunction ||
-         sink == ParseSink::kAsyncGeneratorFunction;
 }
 
 }  // namespace
@@ -867,15 +792,14 @@ bool SyntaxInvalidMutator::Mutate(Builder& b, MutationContext& ctx) {
     return false;
   }
   const std::string& seed = r.Pick(candidates);
-  const ParseSink sink = PickParseSink(r);
+  const ParseSink sink = PickParseSink(r, kModuleImportWeight());
   int edits = 0;
   std::string body =
       MutateSource(r, seed, candidates,
                    /*allow_strict_toggle=*/sink != ParseSink::kModuleImport,
                    max_bytes, max_tokens, max_edits, max_span, &edits);
 
-  std::string params;
-  const std::string* params_ptr = nullptr;
+  std::vector<std::string> params;
   if (IsFunctionSink(sink) && r.Chance(kParamsArgChance())) {
     const std::vector<LexToken> seed_tokens = Tokenize(seed, max_tokens);
     const std::vector<std::string_view> names = CollectNames(seed_tokens);
@@ -889,15 +813,15 @@ bool SyntaxInvalidMutator::Mutate(Builder& b, MutationContext& ctx) {
         raw_params.append(r.Pick(names));
       }
       int param_edits = 0;
-      params = MutateSource(r, raw_params, candidates,
-                            /*allow_strict_toggle=*/false, max_bytes,
-                            max_tokens, max_edits, max_span, &param_edits);
-      params_ptr = &params;
+      params.push_back(MutateSource(
+          r, raw_params, candidates, /*allow_strict_toggle=*/false, max_bytes,
+          max_tokens, max_edits, max_span, &param_edits));
     }
   }
 
-  Statement* guarded = BuildGuardedParseCall(b.tree(), sink, body, params_ptr);
-  b.Insert(slot, guarded);
+  Tree* t = b.tree();
+  Expression* call = MakeParseCall(t, sink, body, params);
+  b.Insert(slot, mk::Try(t, {mk::ExprStmt(t, call)}, "", {}));
   ctx.detail = StringPrintf("lifted statement into guarded %s (%d edit(s))",
                             SinkName(sink), edits);
   return true;

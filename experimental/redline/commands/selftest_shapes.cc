@@ -992,6 +992,80 @@ void CheckSharedStores(ShapeTester* tester) {
   tester->Configure({});
 }
 
+// --- source strings with early errors ----------------------------------------
+
+// Parses the source strings of the evals in `samples`. Returns the number of
+// valid strings. Adds the errors of the others without names and positions.
+int ParseEvals(const ShapeTester& tester, const std::vector<Sample>& samples,
+               std::vector<std::string>* errors) {
+  int valid = 0;
+  for (const Sample& sample : samples) {
+    fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+      const auto* call = node->As<fast::CallExpression>();
+      if (call != nullptr && (call->callee->Is<fast::Identifier>() ||
+                              call->callee->Is<fast::SequenceExpression>())) {
+        std::string message;
+        if (tester.Accepts(
+                call->arguments[0]->Cast<fast::StringLiteral>()->value,
+                &message)) {
+          valid++;
+        } else {
+          // "<line>:<column>: SyntaxError: <message>"
+          message.erase(0, message.find("Error: "));
+          errors->push_back(message.substr(0, message.find_first_of("'/(")));
+        }
+      }
+      return true;
+    });
+  }
+  return valid;
+}
+
+void CheckEarlyErrors(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  constexpr std::string_view kSource = "const outer = 1;\n";
+  std::string error;
+  tester->Configure({});
+  const std::vector<Sample> samples =
+      tester->Generate("EarlyErrors", kSource, 200, &error);
+  // The parse entry points and the positions of a direct eval.
+  const std::string missing = FirstMissing(
+      samples,
+      {"  eval(\"", "(0, eval)(\"", "new Function(\"",
+       "new Function(\"q1\", \"", "(async function() {}.constructor(\"",
+       "(function*() {}.constructor(\"", "(async function*() {}.constructor(\"",
+       "import(\"data:text/javascript,", "() => eval(\"", "(q = eval(\"",
+       "static {\n", "constructor() {\n", " q = eval(\"", "let outer"});
+  checker->Check("EarlyErrors: uses all parse entry points",
+                 error.empty() && missing.empty(),
+                 error.empty() ? missing : error);
+  std::vector<std::string> errors;
+  const int valid = ParseEvals(*tester, samples, &errors);
+  const size_t kinds =
+      std::set<std::string>(errors.begin(), errors.end()).size();
+  checker->Check("EarlyErrors: most strings have one of many early errors",
+                 valid > 0 && errors.size() > 2 * static_cast<size_t>(valid) &&
+                     kinds >= 60,
+                 std::to_string(errors.size()) + " errors, " +
+                     std::to_string(kinds) + " kinds, " +
+                     std::to_string(valid) + " valid strings");
+
+  // Without a planned error, the grammar writes only valid scripts. A new name
+  // that is a keyword or a constant of the program can add an error. A new
+  // context permits code that is not a valid script.
+  tester->Configure({{"generators.EarlyErrors.valid_chance", 1.0},
+                     {"generators.EarlyErrors.contextual_name_chance", 0.0},
+                     {"generators.EarlyErrors.outer_name_chance", 0.0},
+                     {"generators.EarlyErrors.eval_context_chance", 0.0}});
+  errors.clear();
+  ParseEvals(*tester, tester->Generate("EarlyErrors", kSource, 50, &error),
+             &errors);
+  checker->Check("EarlyErrors: the other alternatives are valid",
+                 error.empty() && errors.empty(),
+                 errors.empty() ? error : errors[0]);
+  tester->Configure({});
+}
+
 }  // namespace
 
 void RunShapeChecks(Checker* checker) {
@@ -1006,6 +1080,7 @@ void RunShapeChecks(Checker* checker) {
   CheckSuperCopies(&tester);
   CheckResultCallees(&tester);
   CheckSharedStores(&tester);
+  CheckEarlyErrors(&tester);
 }
 
 }  // namespace redline

@@ -337,6 +337,14 @@ At the script scope, it declares new variables. In a function, it uses only the 
 The assignments are chained (`a = b = v`) or follow each other. The earlier values have other number representations or types, because V8 tracks these for each context slot and property cell.
 `Assignment` sometimes writes its value to 2 targets too.
 
+**Early errors.** The mutator `SyntaxInvalid` edits random tokens, so most of its strings stop at the first simple syntax error.
+`EarlyErrors` (`generators/early_error_generator.cc`) writes strings with a valid structure and 1 to 3 early errors. It takes them from a small grammar, which has valid alternatives and alternatives with an error.
+The grammar knows the context, for example an `async` function or a loop. So `await` or `continue` is valid in one place and an early error in another place.
+The generator first draws a construct and an error, and then writes a string with this error in this construct. So the grammar combines each construct with each kind of error.
+Most of the other errors are in the same construct, in its parent or in a child (`generators.EarlyErrors.near_chance`). After the first error, V8 still runs the checks of the enclosing constructs, but its scanner returns only illegal tokens.
+One program parses many strings, because a parse takes much less time than the start of a program. Each parse is in its own `try` block.
+Both components use the parse entry points of `generators/parse_sinks.h`: `eval`, the function constructors and the import of a `data:` URL.
+
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.
 `adaptive` moves the weights toward the components with a higher recent yield (`core/adaptive_selector.h`).
 With `reward: edges`, the yield is new edges per target execution spent. These executions include the reruns, the minimizer tests and the crash triage of the results.
@@ -751,7 +759,7 @@ Each built-in preset sets `prelude.on_demand` to 1, `explore.timeout_factor` to 
 | `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | the same mutators and generators as `maglev`, plus `TurboshaftConstant`, `TurboshaftConstantDecl`, `SharedPropertyFeedback`, `LoopDeoptValues`, and `ReturnOverride` |
 | `fuzzilli` | random flags from the `fuzzilli` profile (including tier flags) | JIT, deoptimization, OSR, elements-kind and shape generators |
 | `runtime` | `--no-turbofan --no-maglev --no-sparkplug`, and random flags from the `runtime` profile | property, `PropertyDelete`, enumeration, iteration, elements-kind, constructor, prototype, proxy, freeze, shape, and GC generators. Core JIT generators are off. |
-| `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice`, `Combine` and `SyntaxInvalid` |
+| `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice`, `Combine` and `SyntaxInvalid`. `EarlyErrors` has weight 1, as in all presets. |
 | `builtins` | random flags from the `runtime` profile | discovered-API, builtin-call, method-call, string, typed-array, collection and worker generators |
 | `wasm` | random flags from the `fuzzilli-wasm` profile | `WasmModule`, `V8WasmModule`, JIT, OSR, and typed-array generators, plus `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, and `WasmInvalid` |
 | `modules` | `--bundle --js-defer-import-eval --js-import-bytes --future`, and random flags from the `fuzzilli` profile | `ModuleGraph`, `DynamicImport`, async, promise, JIT, object, class and closure generators |

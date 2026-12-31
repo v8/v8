@@ -15,6 +15,7 @@
 #include "experimental/redline/generators/api_generators.h"
 #include "experimental/redline/generators/call_generators.h"
 #include "experimental/redline/generators/codegen.h"
+#include "experimental/redline/generators/early_error_generator.h"
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/members.h"
 #include "experimental/redline/generators/module_generators.h"
@@ -8179,6 +8180,9 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
   add("SandboxCorrupt",
       "try-guarded Sandbox memory traversal and mutation calls", 0.0,
       kNoRequirement, GenSandboxCorrupt);
+  add("EarlyErrors",
+      "guarded parses of source strings with a few early errors each", 1.0,
+      kNoRequirement, GenEarlyErrors);
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Generator>>(
