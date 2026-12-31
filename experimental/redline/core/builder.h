@@ -102,6 +102,12 @@ struct BindingInfo {
   std::vector<JsType> parameters;
   // Property keys that the value has.
   std::vector<KnownKey> keys;
+  // A call of the function returns another function that is not a class. Then
+  // `f()(x)` is a useful call.
+  bool returns_function = false;
+  bool empty() const {
+    return parameters.empty() && keys.empty() && !returns_function;
+  }
 };
 
 // What a mutator may do at a node.

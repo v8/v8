@@ -1913,6 +1913,43 @@ void DeriveKeys(Builder& builder, const Binding* binding, BindingInfo* info) {
   DeriveKnownKeys(builder, binding, &info->keys);
 }
 
+// Sets `returns_function` if the function that `binding` names has a `return`
+// of a function literal, or is an arrow function with such a body. An async
+// function or a generator returns another kind of object.
+void DeriveReturnsFunction(const Binding* binding, BindingInfo* info) {
+  const Node* declaration = binding->declaration;
+  if (declaration == nullptr) {
+    return;
+  }
+  if (auto* declarator = declaration->As<VariableDeclarator>()) {
+    declaration =
+        declarator->target == binding->identifier ? declarator->init : nullptr;
+  }
+  const FunctionData* fn =
+      declaration != nullptr ? AsFunctionData(declaration) : nullptr;
+  if (fn == nullptr || fn->is_async || fn->is_generator) {
+    return;
+  }
+  auto is_function = [](const Expression* e) {
+    return e != nullptr &&
+           (e->Is<FunctionExpression>() || e->Is<ArrowFunctionExpression>());
+  };
+  if (is_function(fn->expression_body)) {
+    info->returns_function = true;
+    return;
+  }
+  if (fn->body == nullptr) {
+    return;
+  }
+  for (const Statement* statement : fn->body->body) {
+    if (auto* result = statement->As<ReturnStatement>();
+        result != nullptr && is_function(result->argument)) {
+      info->returns_function = true;
+      return;
+    }
+  }
+}
+
 }  // namespace
 
 void Builder::EnsureFirstBindingByName() {
@@ -1960,6 +1997,7 @@ BindingInfo& Builder::InfoEntry(const Binding* binding) {
   if (binding->kind != BindingKind::kImplicit) {
     DeriveParameters(*this, binding, &info);
     DeriveKeys(*this, binding, &info);
+    DeriveReturnsFunction(binding, &info);
   }
   return decl_binding_info_.try_emplace(binding->identifier, std::move(info))
       .first->second;
@@ -1982,6 +2020,7 @@ BindingInfo& Builder::InfoEntry(std::string_view name) {
       } else {
         DeriveParameters(*this, binding, &info);
         DeriveKeys(*this, binding, &info);
+        DeriveReturnsFunction(binding, &info);
       }
     }
   }
@@ -2007,7 +2046,7 @@ BindingInfo& Builder::RecordInfo(const Variable& var) {
 
 const BindingInfo* Builder::InfoOf(std::string_view name) {
   const BindingInfo& info = InfoEntry(name);
-  if (info.parameters.empty() && info.keys.empty()) {
+  if (info.empty()) {
     return nullptr;
   }
   return &info;
@@ -2018,7 +2057,7 @@ const BindingInfo* Builder::InfoOf(const Binding* binding) {
     return nullptr;
   }
   const BindingInfo& info = InfoEntry(binding);
-  if (info.parameters.empty() && info.keys.empty()) {
+  if (info.empty()) {
     return nullptr;
   }
   return &info;

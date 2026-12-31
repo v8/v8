@@ -352,6 +352,7 @@ GEN(ClosureCalls) {
     body.push_back(mk::Return(t, NewClosure(nested, kind, captured)));
     out->push_back(mk::FunctionDecl(t, factory, {captured}, std::move(body)));
     helpers.push_back(factory);
+    ctx.builder.RecordInfo(factory).returns_function = !IsClass(kind);
     const int count = 1 + r.SmallCount(kClosureCallsMaxClosures.AsInt() - 1);
     for (int c = 0; c < count; c++) {
       Expression* make =
@@ -438,6 +439,284 @@ GEN(ClosureCalls) {
   return true;
 }
 
+// --- ResultCallee
+// -------------------------------------------------------------------
+
+REDLINE_TUNABLE(kResultCalleeClosureWeight,
+                "generators.ResultCallee.closure_weight", 3, 0, 100,
+                "relative weight of a new closure or class as the function "
+                "that the helper returns");
+REDLINE_TUNABLE(kResultCalleeBuiltinWeight,
+                "generators.ResultCallee.builtin_weight", 3, 0, 100,
+                "relative weight of a builtin function as the function that "
+                "the helper returns");
+REDLINE_TUNABLE(kResultCalleeVisibleWeight,
+                "generators.ResultCallee.visible_weight", 1, 0, 100,
+                "relative weight of a visible function or method as the "
+                "function that the helper returns");
+REDLINE_TUNABLE(kResultCalleeClassChance,
+                "generators.ResultCallee.class_chance", 0.25, 0, 1,
+                "probability that the helper returns a class, which the calls "
+                "construct");
+REDLINE_TUNABLE(kResultCalleeBoundChance,
+                "generators.ResultCallee.bound_chance", 0.15, 0, 1,
+                "probability that the helper returns a bound function around "
+                "the function");
+REDLINE_TUNABLE(kResultCalleeAlternativeChance,
+                "generators.ResultCallee.alternative_chance", 0.25, 0, 1,
+                "probability that the helper returns one of two functions, "
+                "which its argument selects");
+REDLINE_TUNABLE(kResultCalleeMaxHelperStatements,
+                "generators.ResultCallee.max_helper_statements", 1, 0, 16,
+                "most generated statements in the helper before the return");
+REDLINE_TUNABLE(kResultCalleeMaxSites, "generators.ResultCallee.max_sites", 2,
+                1, 8, "most calls of a result in the function that uses it");
+REDLINE_TUNABLE(kResultCalleeMaxStatements,
+                "generators.ResultCallee.max_statements", 1, 0, 16,
+                "most generated statements before each of these calls");
+REDLINE_TUNABLE(kResultCalleeMaxArguments,
+                "generators.ResultCallee.max_arguments", 2, 1, 16,
+                "most arguments of a call of a result that is not a builtin");
+REDLINE_TUNABLE(kResultCalleeParameterChance,
+                "generators.ResultCallee.parameter_chance", 0.5, 0, 1,
+                "probability that an argument or the receiver of a builtin is "
+                "a parameter instead of a new value");
+REDLINE_TUNABLE(kResultCalleeNoReceiverChance,
+                "generators.ResultCallee.no_receiver_chance", 0.15, 0, 1,
+                "probability that a call of a prototype method can use a form "
+                "without a receiver, for example f()(x)");
+REDLINE_TUNABLE(kResultCalleeInnerGuardChance,
+                "generators.ResultCallee.inner_guard_chance", 0.4, 0, 1,
+                "probability that each call of a result is in a try statement "
+                "of its own");
+REDLINE_TUNABLE(kResultCalleeMaxRounds, "generators.ResultCallee.max_rounds", 3,
+                1, 64, "most calls of the function that uses the results");
+REDLINE_TUNABLE(kResultCalleeOptimizeChance,
+                "generators.ResultCallee.optimize_chance", 0.6, 0, 1,
+                "probability that the function that uses the results is "
+                "optimized between two calls");
+REDLINE_TUNABLE(kResultCalleeTurbofanChance,
+                "generators.ResultCallee.turbofan_chance", 0.5, 0, 1,
+                "probability of %OptimizeFunctionOnNextCall rather than "
+                "%OptimizeMaglevOnNextCall");
+
+// A function value that a helper returns.
+struct ReturnedFunction {
+  Expression* value = nullptr;
+  bool construct = false;  // a class: a call needs `new`
+  // The signature, if the value is a builtin function.
+  CodeGen::BuiltinValue builtin;
+  bool is_builtin() const { return builtin.expression != nullptr; }
+};
+
+// A function value for code at `at`. With `construct`, it is a class.
+ReturnedFunction NewReturnedFunction(GenContext& at, std::string_view captured,
+                                     bool construct) {
+  Random& r = at.rng();
+  CodeGen cg(at);
+  ReturnedFunction result;
+  result.construct = construct;
+  enum Source { kClosure, kBuiltin, kVisible };
+  Source source = static_cast<Source>(
+      r.Weighted({kResultCalleeClosureWeight(), kResultCalleeBuiltinWeight(),
+                  kResultCalleeVisibleWeight()}));
+  if (construct && source == kBuiltin) {
+    source = kClosure;
+  }
+  if (source == kBuiltin) {
+    result.builtin = cg.BuiltinFunctionValue();
+    result.value = result.builtin.expression;
+  } else if (source == kVisible) {
+    const JsType type = construct ? JsType::kClass : JsType::kFunction;
+    if (!construct && r.Coin()) {
+      result.value = cg.VisibleMethod();
+    }
+    if (result.value == nullptr && cg.HasVariable(type)) {
+      result.value = cg.Variable(type);
+    }
+  }
+  if (result.value == nullptr) {
+    std::vector<ClosureKind> kinds;
+    for (ClosureKind kind : kClosureKinds) {
+      if (IsClass(kind) == construct) {
+        kinds.push_back(kind);
+      }
+    }
+    result.value = NewClosure(at, r.Pick(kinds), captured);
+  }
+  if (r.Chance(kResultCalleeBoundChance())) {
+    result.value = cg.BoundFunction(
+        result.value, result.is_builtin() ? &result.builtin : nullptr);
+  }
+  return result;
+}
+
+// Calls whose callee is the result of another call: `f()(x)`,
+// `o.m().call(r, x)`, `new (f())(x)`. The helper returns a closure, a class, a
+// builtin function, a method or a bound function. Thus a compiler learns the
+// target of the second call only after it inlines the first one.
+GEN(ResultCallee) {
+  Random& r = ctx.rng();
+  Tree* t = ctx.tree();
+  // The code runs all functions that it makes.
+  HideEnclosingFunctionsScope hide(ctx);
+  // The helper: a function, an arrow function or a method.
+  const std::string_view selector = ctx.builder.FreshName("k");
+  enum HelperKind { kFunction, kArrow, kMethod };
+  const HelperKind helper_kind = r.Pick({kFunction, kArrow, kMethod});
+  GenContext helper_ctx = ctx.Nested(true, helper_kind == kArrow, false, false);
+  if (helper_kind == kMethod) {
+    helper_ctx.syntax.in_method = true;
+  }
+  helper_ctx.Declare(selector, JsType::kUnknown);
+  CodeGen helper_cg(helper_ctx);
+  Statements helper_body = helper_cg.Body(
+      helper_ctx, r.SmallCount(kResultCalleeMaxHelperStatements.AsInt()));
+  const ReturnedFunction target =
+      NewReturnedFunction(helper_ctx, selector,
+                          /*construct=*/r.Chance(kResultCalleeClassChance()));
+  Expression* returned = target.value;
+  if (r.Chance(kResultCalleeAlternativeChance())) {
+    returned = mk::Cond(
+        t, mk::Id(t, selector), returned,
+        NewReturnedFunction(helper_ctx, selector, target.construct).value);
+  }
+  helper_body.push_back(mk::Return(t, returned));
+
+  std::vector<std::string_view> prepared;
+  const std::string_view helper =
+      ctx.builder.FreshName(helper_kind == kMethod ? "o" : "get");
+  std::string_view method;
+  if (helper_kind == kFunction) {
+    out->push_back(
+        mk::FunctionDecl(t, helper, {selector}, std::move(helper_body)));
+    prepared.push_back(helper);
+  } else if (helper_kind == kArrow) {
+    out->push_back(
+        mk::Const(t, helper, mk::Arrow(t, {selector}, std::move(helper_body))));
+    prepared.push_back(helper);
+  } else {
+    method = RandomMemberMethodName(r);
+    bool computed = false;
+    Expression* key = LiteralKey(t, method, &computed);
+    Property* property = mk::Prop(
+        t, key, mk::Function(t, "", {selector}, std::move(helper_body)),
+        computed);
+    property->method = true;
+    Expression* object = mk::Object(t, {property});
+    RecordDeclaredKeys(ctx, helper, object);
+    out->push_back(mk::Const(t, helper, object));
+  }
+
+  // The function that calls the results.
+  const std::string_view user = ctx.builder.FreshName("use");
+  const std::string_view receiver = ctx.builder.FreshName("r");
+  const std::string_view value = ctx.builder.FreshName("x");
+  GenContext nested = ctx.Nested(true, false, false, false);
+  nested.Declare(receiver, JsType::kUnknown);
+  nested.Declare(value, JsType::kUnknown);
+  CodeGen inner(nested);
+  const bool inner_guard = r.Chance(kResultCalleeInnerGuardChance());
+  Statements body;
+  const int sites = 1 + r.SmallCount(kResultCalleeMaxSites.AsInt() - 1);
+  for (int i = 0; i < sites; i++) {
+    Statements more =
+        inner.Body(nested, r.SmallCount(kResultCalleeMaxStatements.AsInt()));
+    body.insert(body.end(), more.begin(), more.end());
+    std::vector<Expression*> helper_args = {
+        r.Coin() ? static_cast<Expression*>(mk::Id(t, value))
+                 : inner.Boolean()};
+    Expression* callee =
+        helper_kind == kMethod
+            ? mk::Call(t, inner.Property(mk::Id(t, helper), method),
+                       std::move(helper_args))
+            : mk::Call(t, mk::Id(t, helper), std::move(helper_args));
+    Expression* this_arg = mk::Id(t, receiver);
+    std::vector<Expression*> args;
+    if (target.is_builtin()) {
+      args = inner.Arguments(target.builtin.function);
+      if (!args.empty() && !args[0]->Is<SpreadElement>() &&
+          r.Chance(kResultCalleeParameterChance())) {
+        args[0] = mk::Id(t, value);
+      }
+      if (target.builtin.receiver != JsType::kUnknown &&
+          !r.Chance(kResultCalleeParameterChance())) {
+        if (Expression* e = inner.Instance(target.builtin.receiver)) {
+          this_arg = e;
+        }
+      }
+    } else {
+      args = inner.Arguments(0, kResultCalleeMaxArguments.AsInt() - 1);
+      args.insert(args.begin(), mk::Id(t, value));
+    }
+    CallForm form = RandomCallForm(r, target.construct);
+    if (target.builtin.receiver != JsType::kUnknown &&
+        !r.Chance(kResultCalleeNoReceiverChance())) {
+      form =
+          r.Pick({CallForm::kCall, CallForm::kApply, CallForm::kReflectApply});
+    }
+    Expression* call =
+        CallInForm(inner, form, callee, this_arg, std::move(args));
+    if (i == sites - 1) {
+      Statement* result = mk::Return(t, call);
+      body.push_back(inner_guard ? Guarded(ctx, result) : result);
+    } else if (inner_guard) {
+      for (Statement* s : inner.DeclareGuarded(call, JsType::kUnknown)) {
+        body.push_back(s);
+      }
+    } else {
+      body.push_back(inner.Declare(call, JsType::kUnknown));
+    }
+  }
+  out->push_back(mk::FunctionDecl(t, user, {receiver, value}, std::move(body)));
+  prepared.push_back(user);
+
+  // The same arguments for each call give stable feedback. They have the types
+  // of the signature of a builtin.
+  auto declare_argument = [&](Expression* init) {
+    for (Statement* s : cg.DeclareGuarded(init, JsType::kUnknown)) {
+      out->push_back(s);
+    }
+    return ctx.visible.front().name;
+  };
+  Expression* first_argument = nullptr;
+  if (target.is_builtin()) {
+    std::vector<Expression*> typed = cg.Arguments(target.builtin.function);
+    if (!typed.empty() && !typed[0]->Is<SpreadElement>()) {
+      first_argument = typed[0];
+    }
+  }
+  const std::string_view argument = declare_argument(
+      first_argument != nullptr ? first_argument
+                                : cg.Value(JsType::kUnknown, 1));
+  Expression* first_receiver = target.builtin.receiver != JsType::kUnknown
+                                   ? cg.Instance(target.builtin.receiver)
+                                   : nullptr;
+  const std::string_view receiver_value = declare_argument(
+      first_receiver != nullptr ? first_receiver : cg.ObjectLike());
+  EmitRounds(
+      ctx, cg,
+      {kResultCalleeOptimizeChance(), kResultCalleeTurbofanChance(),
+       kResultCalleeMaxRounds.AsInt()},
+      user, prepared,
+      [&]() {
+        out->push_back(Guarded(ctx, cg.Stmt(mk::Call(t, mk::Id(t, user),
+                                                     {mk::Id(t, receiver_value),
+                                                      mk::Id(t, argument)}))));
+      },
+      out);
+  // The functions become visible here, as in ClosureCalls.
+  if (helper_kind == kMethod) {
+    ctx.Declare(helper, JsType::kObject, /*is_constant=*/true);
+  } else {
+    ctx.Declare(helper, JsType::kFunction,
+                /*is_constant=*/helper_kind == kArrow);
+    ctx.builder.RecordInfo(helper).returns_function = !target.construct;
+  }
+  ctx.Declare(user, JsType::kFunction);
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -448,6 +727,10 @@ std::vector<ShapesGenerator> CallGenerators() {
        "function make(k) { return class {...} }; site(make(1), v) with calls "
        "and new on the closures",
        1, kRecursive, GenClosureCalls},
+      {"ResultCallee",
+       "f()(x), o.m().call(r, x), new (f())(x): the callee is the result of a "
+       "call",
+       1, kRecursive, GenResultCallee},
   };
 }
 

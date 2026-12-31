@@ -777,6 +777,100 @@ void CheckSuperCopies(ShapeTester* tester) {
                  error.empty() && copies > 0, error);
 }
 
+// --- callees that are the result of a call
+// ------------------------------------
+
+void CheckResultCallees(ShapeTester* tester) {
+  Checker* checker = tester->checker();
+  std::string error;
+  tester->Configure({});
+  std::vector<Sample> samples = tester->Generate(
+      "ResultCallee", "function visible() {}\nclass Klass {}\n", 400, &error);
+  // The kinds of calls whose target is a call expression.
+  bool direct = false;
+  bool method = false;
+  bool construct = false;
+  for (const Sample& sample : samples) {
+    fast::Walk(sample.tree->root(), [&](fast::Node* node) {
+      if (auto* call = node->As<fast::CallExpression>()) {
+        direct = direct || call->callee->Is<fast::CallExpression>();
+        auto* member = call->callee->As<fast::MemberExpression>();
+        method = method || (member != nullptr &&
+                            member->object->Is<fast::CallExpression>());
+      } else if (auto* created = node->As<fast::NewExpression>()) {
+        construct = construct || created->callee->Is<fast::CallExpression>();
+      }
+      return true;
+    });
+  }
+  std::string missing = FirstMissing(
+      samples, {"function get0(k0)", "const get0 = (k0) =>", "const o0 = {",
+                "return visible;", "return Klass;", ".prototype.", ".bind(",
+                "return class", "return k0 ? ", ")?.(", "Reflect.apply(get0(",
+                "Reflect.construct(get0(", "%PrepareFunctionForOptimization("});
+  if (missing.empty() && !(direct && method && construct)) {
+    missing = "no direct call, method call or new with a call as the target";
+  }
+  checker->Check("ResultCallee: calls the results of calls in all forms",
+                 error.empty() && missing.empty() && samples.size() == 400,
+                 error.empty() ? missing : error);
+  tester->Configure({{"codegen.value.special_chance", 0.0}});
+  samples = tester->Generate("ResultCallee", "", 100, &error, /*max_depth=*/0,
+                             /*natives=*/false);
+  checker->Check("ResultCallee: emits no native call when natives=false",
+                 error.empty() && NoNatives(samples), error);
+  CheckHidesEnclosingFunctions(tester, "ResultCallee");
+
+  // The facts about functions that return functions, and their use.
+  tester->Configure({{"codegen.callable.result_chance", 1.0}});
+  auto callable = [&](std::string_view source) {
+    bool result_call = false;
+    tester->Run(
+        source, 1, &error,
+        [](fast::Program* root) {
+          return Builder::Slot{&root->body, root->body.size(), root};
+        },
+        [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
+          CodeGen cg(ctx);
+          fast::Expression* callee = cg.Callable();
+          auto* call = callee->As<fast::CallExpression>();
+          auto* name =
+              call != nullptr ? call->callee->As<fast::Identifier>() : nullptr;
+          result_call = name != nullptr && name->name == "f";
+          out->push_back(cg.Stmt(mk::Call(ctx.tree(), callee, {})));
+          return true;
+        });
+    return result_call;
+  };
+  // The factories of ClosureCalls return functions too.
+  int makers = 0;
+  tester->Run(
+      "", 100, &error,
+      [](fast::Program* root) {
+        return Builder::Slot{&root->body, root->body.size(), root};
+      },
+      [&](GenContext& ctx, std::vector<fast::Statement*>* out) {
+        ctx.max_depth = 0;
+        tester->generators().Find("ClosureCalls")->Generate(ctx, out);
+        auto* call = CodeGen(ctx).Callable()->As<fast::CallExpression>();
+        auto* name =
+            call != nullptr ? call->callee->As<fast::Identifier>() : nullptr;
+        makers += name != nullptr && name->name.starts_with("make") ? 1 : 0;
+        return true;
+      });
+  checker->Check("Callable: calls a factory of ClosureCalls",
+                 error.empty() && makers > 0, error);
+  checker->Check("Callable: calls a function that returns a function",
+                 callable("function f() { return () => 1; }\n") &&
+                     callable("const f = () => function() {};\n") &&
+                     !callable("function f() { return 1; }\n") &&
+                     !callable("function f() { return class {}; }\n") &&
+                     !callable("async function f() { return () => 1; }\n") &&
+                     error.empty(),
+                 error);
+  tester->Configure({});
+}
+
 }  // namespace
 
 void RunShapeChecks(Checker* checker) {
@@ -789,6 +883,7 @@ void RunShapeChecks(Checker* checker) {
   CheckUsingGuards(&tester);
   CheckClosureCalls(&tester);
   CheckSuperCopies(&tester);
+  CheckResultCallees(&tester);
 }
 
 }  // namespace redline

@@ -59,6 +59,7 @@ void EmitRounds(GenContext& ctx, CodeGen& cg, const RoundSettings& settings,
 // Generators for calls whose target is not known early:
 // - ClosureCalls calls several closures of one function at one call site, with
 //   the internal method that they have and with the one that they lack.
+// - ResultCallee calls the function that another call returns.
 std::vector<ShapesGenerator> CallGenerators();
 
 }  // namespace redline

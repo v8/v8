@@ -1315,8 +1315,25 @@ REDLINE_TUNABLE(
 REDLINE_TUNABLE(kCallableClassChance, "codegen.callable.class_chance", 0.5, 0,
                 1, "probability that a callee is a visible class variable");
 
+REDLINE_TUNABLE(kCallableResultChance, "codegen.callable.result_chance", 0.2, 0,
+                1,
+                "probability that a callee is the result of a call (f()), if a "
+                "visible function returns another function");
+
 fast::Expression* CodeGen::Callable() {
   Random& r = rng();
+  std::vector<std::string_view> producers;
+  for (const redline::Variable& v : ctx_.visible) {
+    if (v.type == JsType::kFunction) {
+      const BindingInfo* info = ctx_.InfoOf(v.name);
+      if (info != nullptr && info->returns_function) {
+        producers.push_back(v.name);
+      }
+    }
+  }
+  if (!producers.empty() && r.Chance(kCallableResultChance())) {
+    return CallWithArguments(mk::Id(tree(), r.Pick(producers)));
+  }
   if (r.Chance(kCallableVariableChance())) {
     if (fast::Identifier* id = Variable(JsType::kFunction)) {
       return id;

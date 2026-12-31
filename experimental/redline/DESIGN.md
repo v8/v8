@@ -329,6 +329,9 @@ Code that needs the new function to run, for example a `next` that ends the iter
 `FunctionCall` sometimes calls a visible class without `new`, and `Construct` sometimes uses `new` on a visible function. These calls are in a `try` block.
 The new functions of `ClosureCalls` run many times. `HideEnclosingFunctions()` (`generators/api_generators.cc`) thus hides the functions and classes around the insertion point from the new code. It also hides all functions and classes that use them. A call of them runs the new code again, and the run time grows exponentially.
 
+`ResultCallee` calls the result of another call: `f()(x)`, `o.m().call(r, x)` or `new (f())(x)`. The first call returns a closure, a class, a method, a bound function or a builtin function of the model.
+`BindingInfo::returns_function` marks the functions that return another function. `CodeGen::Callable()` sometimes uses `f()` as the callee for such a function.
+
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.
 `adaptive` moves the weights toward the components with a higher recent yield (`core/adaptive_selector.h`).
 With `reward: edges`, the yield is new edges per target execution spent. These executions include the reruns, the minimizer tests and the crash triage of the results.
