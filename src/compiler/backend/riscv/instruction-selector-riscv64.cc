@@ -842,6 +842,28 @@ void InstructionSelector::VisitStore(OpIndex node) {
       value = value_op.input(0);
     }
   }
+  const Operation& base_op = this->Get(base);
+  int64_t index_constant;
+  const bool is_index_constant =
+      MatchSignedIntegralConstant(index, &index_constant);
+  if (base_op.Is<Opmask::kExternalConstant>() && is_index_constant) {
+    const ConstantOp& constant_base = base_op.Cast<ConstantOp>();
+    if (CanAddressRelativeToRootsRegister(constant_base.external_reference())) {
+      ptrdiff_t const delta =
+          index_constant +
+          MacroAssemblerBase::RootRegisterOffsetForExternalReference(
+              isolate(), constant_base.external_reference());
+      // Check that the delta is a 32-bit integer due to the limitations of
+      // immediate operands.
+      if (is_int32(delta)) {
+        Emit(code | AddressingModeField::encode(kMode_Root), g.NoOutput(),
+             g.UseRegisterOrImmediateZero(value),
+             g.UseImmediate(static_cast<int32_t>(delta)));
+        return;
+      }
+    }
+  }
+
   if (Is<LoadRootRegisterOp>(base)) {
     Emit(code | AddressingModeField::encode(kMode_Root), g.NoOutput(),
          g.UseRegisterOrImmediateZero(value), g.UseImmediate(index));

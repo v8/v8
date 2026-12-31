@@ -2117,6 +2117,44 @@ TEST_F(TurboshaftInstructionSelectorTest, ExternalReferenceLoad2) {
   EXPECT_NE(kMode_Root, s[0]->addressing_mode());
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, ExternalReferenceStore1) {
+  // Test offsets we can use kMode_Root for.
+  const int64_t kOffsets[] = {0, 1, 4, INT32_MIN, INT32_MAX};
+  TRACED_FOREACH(int64_t, offset, kOffsets) {
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int64());
+    ExternalReference reference =
+        base::bit_cast<ExternalReference>(isolate()->isolate_root() + offset);
+    m.Store(MemoryRepresentation::Int64(), m.ExternalConstant(reference),
+            m.Int64Constant(0), m.Parameter(0), kNoWriteBarrier);
+    m.Return(m.Int64Constant(0));
+
+    Stream s = m.Build();
+
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kRiscvSd, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_Root, s[0]->addressing_mode());
+    EXPECT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(offset, s.ToInt64(s[0]->InputAt(1)));
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, ExternalReferenceStore2) {
+  // Offset too large, we cannot use kMode_Root.
+  StreamBuilder m(this, MachineType::Int64(), MachineType::Int64());
+  int64_t offset = 0x100000000;
+  ExternalReference reference =
+      base::bit_cast<ExternalReference>(isolate()->isolate_root() + offset);
+  m.Store(MemoryRepresentation::Int64(), m.ExternalConstant(reference),
+          m.Int64Constant(0), m.Parameter(0), kNoWriteBarrier);
+  m.Return(m.Int64Constant(0));
+
+  Stream s = m.Build();
+
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(kRiscvSd, s[0]->arch_opcode());
+  EXPECT_NE(kMode_Root, s[0]->addressing_mode());
+}
+
 TEST_F(TurboshaftInstructionSelectorTest, Word64MulWideSigned) {
   StreamBuilder m(this, MachineType::Int64(), MachineType::Int64(),
                   MachineType::Int64());
